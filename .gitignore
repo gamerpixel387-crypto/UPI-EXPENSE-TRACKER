@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Keys and personal data. Never commit these.
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+
+# Node / Expo (mobile/.gitignore covers the rest)
+node_modules/
+
+# Editor settings
+.vscode/

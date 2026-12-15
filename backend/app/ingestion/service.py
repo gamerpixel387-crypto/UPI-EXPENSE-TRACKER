@@ -1,0 +1,158 @@
+"""Ledger writes with cross-source deduplication.
+
+The same UPI payment can reach us up to three times: the phone's UPI-app
+notification (instant), the Account Aggregator statement sync (hours later),
+and a manual entry. Rules, in order:
+
+1. Exact: same user + same UPI reference (UTR/RRN) + same direction is the
+   same payment. A DB unique constraint backs this up against races.
+2. Fuzzy (only when a reference is missing on either side): same amount and
+   direction, timestamps within ``dedup_window_minutes``, compatible account
+   last-4, and the candidate has not already been matched by a record from the
+   incoming source. That last rule stops two genuine Rs 20 chai payments a few
+   minutes apart from collapsing into one: each AA line can absorb at most one
+   notification, and vice versa.
+3. Manual entries are never fuzzily merged into existing rows (the user may
+   really have paid twice), but a later AA/notification record can absorb one.
+
+When AA confirms a record, AA's timestamp and reference win: it is the bank's
+book of record.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.ingestion.categorizer import categorize
+from app.models import Transaction
+from app.schemas import TransactionIn
+from app.timeutil import to_naive_utc
+
+
+def _seen_flag(source: str) -> str | None:
+    return {"NOTIFICATION": "seen_in_notification", "AA": "seen_in_aa"}.get(source)
+
+
+def _find_exact(db: Session, user_id: int, data: TransactionIn) -> Transaction | None:
+    if not data.upi_ref:
+        return None
+    return db.scalar(
+        select(Transaction).where(
+            Transaction.user_id == user_id,
+            Transaction.upi_ref == data.upi_ref,
+            Transaction.type == data.type,
+        )
+    )
+
+
+def _find_fuzzy(db: Session, user_id: int, data: TransactionIn) -> Transaction | None:
+    if data.source == "MANUAL":
+        return None
+    window = timedelta(minutes=get_settings().dedup_window_minutes)
+    ts = to_naive_utc(data.timestamp)
+    flag = getattr(Transaction, _seen_flag(data.source))  # type: ignore[arg-type]
+
+    candidates = db.scalars(
+        select(Transaction).where(
+            Transaction.user_id == user_id,
+            Transaction.type == data.type,
+            Transaction.amount == Decimal(data.amount),
+            Transaction.timestamp >= ts - window,
+            Transaction.timestamp <= ts + window,
+            flag.is_(False),
+        )
+    ).all()
+
+    def compatible(t: Transaction) -> bool:
+        if data.upi_ref and t.upi_ref and data.upi_ref != t.upi_ref:
+            return False
+        if data.bank_account_last4 and t.bank_account_last4:
+            return data.bank_account_last4 == t.bank_account_last4
+        return True
+
+    matches = [t for t in candidates if compatible(t)]
+    if not matches:
+        return None
+    return min(matches, key=lambda t: (abs(t.timestamp - ts), t.id))
+
+
+def _merge(existing: Transaction, data: TransactionIn) -> bool:
+    """Fold a duplicate report into the stored row. Returns True if anything changed."""
+    changed = False
+    flag = _seen_flag(data.source)
+    if flag and not getattr(existing, flag):
+        setattr(existing, flag, True)
+        changed = True
+
+    for field in ("upi_ref", "upi_vpa", "bank_account_last4", "merchant_name"):
+        incoming = getattr(data, field)
+        if incoming and not getattr(existing, field):
+            setattr(existing, field, incoming)
+            changed = True
+
+    if data.source == "AA" and existing.source != "AA":
+        existing.source = "AA"
+        existing.timestamp = to_naive_utc(data.timestamp)
+        changed = True
+
+    if existing.category == "Other" and not data.category:
+        recat = categorize(existing.merchant_name, existing.upi_vpa)
+        if recat != existing.category:
+            existing.category = recat
+            changed = True
+    return changed
+
+
+def _create(db: Session, user_id: int, data: TransactionIn) -> Transaction:
+    txn = Transaction(
+        user_id=user_id,
+        amount=Decimal(data.amount).quantize(Decimal("0.01")),
+        type=data.type,
+        merchant_name=data.merchant_name,
+        upi_vpa=data.upi_vpa,
+        upi_ref=data.upi_ref,
+        bank_account_last4=data.bank_account_last4,
+        category=data.category or categorize(data.merchant_name, data.upi_vpa),
+        source=data.source,
+        seen_in_notification=data.source == "NOTIFICATION",
+        seen_in_aa=data.source == "AA",
+        timestamp=to_naive_utc(data.timestamp),
+        note=data.note,
+    )
+    db.add(txn)
+    db.flush()
+    return txn
+
+
+def ingest_transaction(db: Session, user_id: int, data: TransactionIn) -> tuple[str, Transaction]:
+    """Insert or reconcile one transaction. Commits. Returns (status, row)."""
+    for attempt in range(2):
+        try:
+            existing = _find_exact(db, user_id, data) or _find_fuzzy(db, user_id, data)
+            if existing is not None:
+                status = "merged" if _merge(existing, data) else "duplicate"
+                db.commit()
+                return status, existing
+            txn = _create(db, user_id, data)
+            db.commit()
+            return "created", txn
+        except IntegrityError:
+            # A concurrent request inserted the same upi_ref first; retry as a merge.
+            db.rollback()
+            if attempt == 1:
+                raise
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def ingest_batch(db: Session, user_id: int, items: list[TransactionIn]) -> dict[str, int]:
+    counts = {"created": 0, "merged": 0, "duplicate": 0}
+    for item in sorted(items, key=lambda i: to_naive_utc(i.timestamp)):
+        status, _ = ingest_transaction(db, user_id, item)
+        counts[status] += 1
+    return counts

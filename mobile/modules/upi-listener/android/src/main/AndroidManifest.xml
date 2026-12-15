@@ -1,0 +1,32 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
+
+  <!-- Floating cooling-off card over UPI apps. Granted by the user in system settings. -->
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+  <!-- Detect when a UPI app comes to the foreground. Special access, granted in settings. -->
+  <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
+    tools:ignore="ProtectedPermissions" />
+
+  <!-- The optional "Just paid? Add it" reminder. Asked for when the user turns it on. -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+  <!-- Package visibility (Android 11+): only the UPI apps we watch. -->
+  <queries>
+    <package android:name="com.google.android.apps.nbu.paisa.user" />
+    <package android:name="com.phonepe.app" />
+    <package android:name="net.one97.paytm" />
+    <package android:name="in.org.npci.upiapp" />
+  </queries>
+
+  <application>
+    <service
+      android:name=".UpiNotificationListener"
+      android:exported="true"
+      android:label="UPI spend tracking"
+      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+      <intent-filter>
+        <action android:name="android.service.notification.NotificationListenerService" />
+      </intent-filter>
+    </service>
+  </application>
+</manifest>

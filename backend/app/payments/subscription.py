@@ -54,22 +54,29 @@ class PaymentsUnavailable(Exception):
 
 # Razorpay's own end states. "halted" is not one: it can start charging again.
 _ENDED = {"cancelled", "completed", "expired"}
+_APPROVED = {"authenticated", "active"}
+
+
+def _razorpay_status(gateway: SubscriptionGateway, subscription_id: str) -> str:
+    try:
+        return gateway.subscription_status(subscription_id)
+    except httpx.HTTPError as exc:
+        log.error("could not look up subscription %s: %r", subscription_id, exc)
+        raise PaymentsUnavailable from exc
 
 
 def stop_charges(gateway: SubscriptionGateway, subscription_id: str) -> None:
     """End a subscription now, whatever our own record says, so it is never debited again."""
+    status = _razorpay_status(gateway, subscription_id)
+    if status in _ENDED:
+        return
     try:
-        status = gateway.subscription_status(subscription_id)
-        if status in _ENDED:
-            return
-        try:
-            gateway.cancel_subscription(subscription_id, at_cycle_end=False)
-        except httpx.HTTPStatusError:
-            if status != "created":
-                raise
+        gateway.cancel_subscription(subscription_id, at_cycle_end=False)
+    except httpx.HTTPError as exc:
+        if status == "created" and isinstance(exc, httpx.HTTPStatusError):
             # Never approved in a UPI app, so there is no mandate to debit.
             log.warning("could not cancel unapproved subscription %s", subscription_id)
-    except httpx.HTTPError as exc:
+            return
         log.error("could not stop subscription %s: %r", subscription_id, exc)
         raise PaymentsUnavailable from exc
 
@@ -101,13 +108,16 @@ def has_premium(user: User, now: datetime | None = None) -> bool:
 
 def start_trial_checkout(db: Session, user: User, gateway: SubscriptionGateway,
                          plan: str = "monthly", now: datetime | None = None) -> dict[str, Any]:
-    """Create the Razorpay subscription; the app opens Checkout with its id."""
+    """Create the Razorpay subscription; the app opens Checkout with its id.
+
+    The Rs 1 trial is once per user. After that, the plan price is charged straight away.
+    """
     s = get_settings()
     now = now or utcnow()
-    if user.subscription_status in {"trial", "active", "past_due"} and has_premium(user, now):
-        raise SubscriptionError("already subscribed")
-    if user.subscription_status == "expired" and user.autopay_mandate_id:
-        # Ex-subscribers pay the plan price straight away: the Rs 1 trial is once per user.
+    if has_premium(user, now):
+        # Also after cancelling: a new plan would start charging for days already paid for.
+        raise SubscriptionError("You already have Premium.")
+    if user.trial_used_at:
         trial_days, trial_amount = 0, 0
     else:
         trial_days, trial_amount = s.trial_days, s.trial_amount_paise
@@ -115,6 +125,10 @@ def start_trial_checkout(db: Session, user: User, gateway: SubscriptionGateway,
     if not plan_id:
         raise SubscriptionError("plan not configured")
 
+    if (user.subscription_status == "pending_mandate" and user.autopay_mandate_id
+            and _razorpay_status(gateway, user.autopay_mandate_id) in _APPROVED):
+        # Paid, but the webhook isn't here yet. Starting over would charge them twice.
+        raise SubscriptionError("Your payment went through. Premium will switch on in a moment.")
     if user.autopay_mandate_id and user.subscription_status != "cancelled":
         # We keep one subscription id per user. End the old one before replacing it,
         # or it could keep charging with nothing here pointing to it.
@@ -187,6 +201,9 @@ def apply_event(user: User, event: str, payload: dict[str, Any],
     elif target == "expired":
         user.access_until = None
 
+    if target in {"trial", "active"} and user.trial_used_at is None:
+        # Set by a real approval, not by opening a checkout and leaving.
+        user.trial_used_at = now
     user.subscription_status = target
     return f"{current} -> {target}"
 

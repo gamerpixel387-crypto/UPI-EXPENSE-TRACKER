@@ -71,6 +71,8 @@ export interface Due {
 export interface Subscription {
   status: string;
   premium: boolean;
+  /** The ₹1 trial is once per person. */
+  trial_available: boolean;
   trial_end_date: string | null;
   renews_at: string | null;
   access_until: string | null;

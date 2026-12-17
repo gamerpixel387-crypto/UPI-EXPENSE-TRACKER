@@ -192,6 +192,7 @@ def test_new_checkout_ends_the_subscription_it_replaces(db, user, plans):  # noq
     gw = FakeGateway()
     subs.start_trial_checkout(db, user, gw, now=NOW)
     assert gw.cancelled == []
+    gw.status = "created"  # opened, never approved
     subs.start_trial_checkout(db, user, gw, now=NOW + timedelta(minutes=5))
     assert gw.cancelled == [("sub_1", False)] and user.autopay_mandate_id == "sub_2"
 

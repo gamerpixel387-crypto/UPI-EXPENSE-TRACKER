@@ -19,7 +19,7 @@ mobile/    Expo SDK 58 (React Native) + a local Android native module
 | C. Habit substitution | `backend/app/insights.py` | Uses `habit_opportunity_cost` from the calculator module. |
 | D. Calculators | `backend/app/finance/calculators.py` | `Decimal` math, paisa-exact. EMI is rounded up so schedules close on time. |
 | E. Voice assistant | `backend/app/ai/` | Claude picks tools; backend runs them; **every number in the reply is checked against tool output** (`grounding.py`) and the reply is rewritten or replaced with a template if anything is ungrounded. Sarvam for STT/TTS. |
-| F. Subscriptions | `backend/app/payments/` | Razorpay UPI AutoPay: Rs 1 addon at mandate auth, Rs 99 plan charge from day 7. Webhook-driven state machine, idempotent on event id. One-tap cancel; cancelling in the trial means no Rs 99 charge. |
+| F. Subscriptions | `backend/app/payments/` | Razorpay UPI AutoPay: Rs 1 addon at mandate auth, Rs 99 plan charge from day 7. Webhook-driven state machine, idempotent on event id. One-tap cancel; cancelling in the trial means no Rs 99 charge. The trial is once per user. |
 
 ## Signing in
 

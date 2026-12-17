@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { UpiListener } from '../../modules/upi-listener';
 import { SignIn } from '../components/SignIn';
 import { Body, Button, Card, Muted, Title, useTheme } from '../components/ui';
-import { api, type Leak } from '../lib/api';
+import { api, type Leak, type Subscription } from '../lib/api';
 import { useSignedIn } from '../lib/session';
 import { nudgePermissions } from '../nudge/sync';
 
@@ -24,6 +24,7 @@ export default function Onboarding() {
   const [income, setIncome] = useState('');
   const [perms, setPerms] = useState(nudgePermissions());
   const [leaks, setLeaks] = useState<Leak[] | null>(null);
+  const [sub, setSub] = useState<Subscription | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -54,6 +55,7 @@ export default function Onboarding() {
 
   async function runAudit() {
     setStep('audit');
+    api.subscription().then(setSub).catch(() => {}); // only decides the button below
     try {
       setLeaks((await api.leakAudit()).leaks);
     } catch {
@@ -106,8 +108,11 @@ export default function Onboarding() {
               <Body>No history yet. As payments come in, your top spending leaks will show up here within 48 hours.</Body>
             )}
             {leaks?.map((l) => <Body key={l.label} style={{ marginBottom: 10 }}>{l.headline}</Body>)}
-            <Button label="Start ₹1 trial for live nudges" onPress={() => router.replace('/paywall')} />
-            <Button kind="secondary" label="Maybe later" onPress={() => router.replace('/')} />
+            {!sub?.premium && (
+              <Button label={sub?.trial_available ? 'Start ₹1 trial for live nudges' : 'Get live nudges with Premium'}
+                onPress={() => router.replace('/paywall')} />
+            )}
+            <Button kind="secondary" label={sub?.premium ? 'Go to Today' : 'Maybe later'} onPress={() => router.replace('/')} />
           </Card>
         )}
       </ScrollView>

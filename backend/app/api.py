@@ -287,6 +287,7 @@ def _subscription_view(user: User) -> dict[str, Any]:
     return {
         "status": user.subscription_status,
         "premium": subs.has_premium(user),
+        "trial_available": user.trial_used_at is None,
         "trial_end_date": iso(user.trial_end_date),
         "renews_at": iso(user.current_period_end or user.trial_end_date)
         if user.subscription_status in {"trial", "active", "past_due"} else None,

@@ -211,6 +211,7 @@ def test_subscription_endpoints(client, uid, monkeypatch):
     monkeypatch.setattr(api, "_gateway", lambda: GW())
     monkeypatch.setattr(get_settings(), "razorpay_monthly_plan_id", "plan_m")
     assert client.post("/v1/subscription/checkout?plan=weekly", headers=h(uid)).status_code == 422
+    assert client.get("/v1/subscription", headers=h(uid)).json()["trial_available"] is True
     out = client.post("/v1/subscription/checkout", headers=h(uid)).json()
     assert out["subscription_id"] == "sub_api" and out["trial_amount_rupees"] == 1.0
 
@@ -226,6 +227,7 @@ def test_subscription_endpoints(client, uid, monkeypatch):
 
     sub = client.get("/v1/subscription", headers=h(uid)).json()
     assert sub["status"] == "trial" and sub["premium"] and sub["renews_at"]
+    assert sub["trial_available"] is False
     assert client.post("/v1/subscription/checkout", headers=h(uid)).status_code == 409
 
     assert client.post("/v1/subscription/cancel", headers=h(uid)).json()["status"] == "cancelled"

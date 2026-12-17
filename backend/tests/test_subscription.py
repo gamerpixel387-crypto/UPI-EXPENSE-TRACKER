@@ -206,6 +206,61 @@ def test_cannot_double_subscribe_but_can_resubscribe_without_new_trial(db, user)
     assert user.trial_end_date is None
 
 
+def start_trial(db, user, gw):
+    checkout(db, user, gw)
+    subs.handle_webhook(db, "e1", event("subscription.authenticated",
+                                        start_at=unix(NOW + timedelta(days=7))), NOW)
+    assert user.subscription_status == "trial"
+
+
+@pytest.mark.parametrize("plan", ["monthly", "yearly"])
+def test_cancelling_the_trial_does_not_earn_another(db, user, plan):
+    gw = FakeGateway()
+    start_trial(db, user, gw)
+    subs.cancel(db, user, gw, now=NOW + timedelta(days=6))
+    out = subs.start_trial_checkout(db, user, gw, plan, now=NOW + timedelta(days=8))
+    assert out["trial_amount_rupees"] == 0 and gw.created[-1]["trial_amount_paise"] == 0
+    assert gw.created[-1]["start_at"] == unix(NOW + timedelta(days=8, minutes=5))
+
+
+def test_paying_without_the_trial_webhook_also_uses_it_up(db, user):
+    gw = FakeGateway()
+    checkout(db, user, gw)
+    subs.handle_webhook(db, "e1", event("subscription.charged", payment_amount=9900), NOW)
+    subs.handle_webhook(db, "e2", event("subscription.halted"), NOW)
+    assert user.subscription_status == "expired"
+    assert checkout(db, user, gw)["trial_amount_rupees"] == 0
+
+
+def test_abandoned_checkouts_keep_the_trial(db, user):
+    gw = FakeGateway()
+    gw.status = "created"
+    for _ in range(3):
+        assert checkout(db, user, gw)["trial_amount_rupees"] == 1.0
+    assert user.trial_used_at is None
+
+
+def test_paid_days_left_after_cancelling_are_not_lost_or_charged_twice(db, user):
+    gw = FakeGateway()
+    start_trial(db, user, gw)
+    subs.cancel(db, user, gw, now=NOW + timedelta(days=2))
+    with pytest.raises(subs.SubscriptionError, match="already have Premium"):
+        subs.start_trial_checkout(db, user, gw, now=NOW + timedelta(days=3))
+    assert subs.has_premium(user, NOW + timedelta(days=6))
+
+
+@pytest.mark.parametrize("razorpay", ["authenticated", "active"])
+def test_second_tap_before_the_webhook_does_not_charge_again(db, user, razorpay):
+    gw = FakeGateway()
+    checkout(db, user, gw)
+    gw.status = razorpay
+    with pytest.raises(subs.SubscriptionError, match="payment went through"):
+        checkout(db, user, gw)
+    assert len(gw.created) == 1 and gw.cancelled == []
+    assert subs.handle_webhook(db, "e1", event("subscription.authenticated",
+                                               start_at=unix(NOW + timedelta(days=7))), NOW).endswith("trial")
+
+
 def test_late_charge_after_expiry_reactivates(db, user):
     checkout(db, user)
     user.subscription_status = "expired"

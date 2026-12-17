@@ -60,7 +60,7 @@ export default function Settings() {
     Alert.alert(
       'Cancel Premium?',
       trial
-        ? `You won't be charged ₹99. Premium stays on until ${fmt(sub?.trial_end_date ?? null)}.`
+        ? `You won't be charged again. Premium stays on until ${fmt(sub?.trial_end_date ?? null)}.`
         : `AutoPay stops now. Premium stays on until ${fmt(sub?.renews_at ?? null)}.`,
       [
         { text: 'Keep Premium', style: 'cancel' },
@@ -115,7 +115,7 @@ export default function Settings() {
         {sub?.status === 'cancelled' && <Body>Premium until {fmt(sub.access_until)}</Body>}
         {live
           ? <Button kind="danger" label="Cancel subscription" onPress={confirmCancel} />
-          : sub && !sub.premium && <Button label="Start ₹1 trial" onPress={() => router.push('/paywall')} />}
+          : sub && !sub.premium && <Button label={sub.trial_available ? 'Start ₹1 trial' : 'Get Premium'} onPress={() => router.push('/paywall')} />}
       </Card>
 
       <Card>

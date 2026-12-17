@@ -61,6 +61,7 @@ class User(Base):
     monthly_income: Mapped[Decimal | None] = mapped_column(Money)
     subscription_status: Mapped[str] = mapped_column(String(20), default="none")
     trial_end_date: Mapped[datetime | None] = mapped_column(DateTime)
+    trial_used_at: Mapped[datetime | None] = mapped_column(DateTime)  # the Rs 1 trial is once per user
     current_period_end: Mapped[datetime | None] = mapped_column(DateTime)
     access_until: Mapped[datetime | None] = mapped_column(DateTime)
     autopay_mandate_id: Mapped[str | None] = mapped_column(String(64), unique=True)

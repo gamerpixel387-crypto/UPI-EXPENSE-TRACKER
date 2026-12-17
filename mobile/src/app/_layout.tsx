@@ -7,6 +7,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { VoiceButton } from '../components/VoiceButton';
 import { useTheme } from '../components/ui';
 import { drainNative, flush, startIngestion } from '../ingestion/sync';
+import '../lib/erase'; // erases this phone's copy when the server says the account is gone
 import { useSignedIn } from '../lib/session';
 import { clearNudgeState } from '../nudge/sync';
 

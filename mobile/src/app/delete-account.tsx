@@ -1,31 +1,16 @@
-import { File, Paths } from 'expo-file-system';
-import Storage from 'expo-sqlite/kv-store';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Alert, ScrollView } from 'react-native';
 
-import { UpiListener } from '../../modules/upi-listener';
 import { Body, Button, Card, Muted, Title } from '../components/ui';
-import { clearTracked, setSmsAlerts } from '../ingestion/sync';
-import { api } from '../lib/api';
-import { endSession, forgetLastUser } from '../lib/session';
+import { api, ApiError } from '../lib/api';
+import { accountDeleted } from '../lib/session';
 
 const ERASED = [
   'Every payment, limit, loan and due we have for you',
   'Your phone number, income and settings',
   'Your sign-in, on every device',
 ];
-
-/** Erase what this phone keeps. Only after the server has deleted the account. */
-async function eraseFromPhone() {
-  await clearTracked();
-  setSmsAlerts(false);
-  Storage.removeItemSync('reminder_card_hidden');
-  const reply = new File(Paths.cache, 'assistant-reply.wav'); // the assistant's last spoken answer
-  if (reply.exists) reply.delete();
-  UpiListener?.stopTracking();
-  forgetLastUser();
-}
 
 export default function DeleteAccount() {
   const [busy, setBusy] = useState(false);
@@ -36,15 +21,15 @@ export default function DeleteAccount() {
       await api.deleteAccount();
     } catch (e) {
       setBusy(false);
-      Alert.alert('Account not deleted', e instanceof Error ? e.message : 'Something went wrong. Please try again.');
+      if (e instanceof ApiError && e.status === 0) {
+        // The server may have deleted it with only the answer lost. Asking again is safe.
+        Alert.alert("We couldn't confirm it", 'Your account may or may not be deleted yet. Check your connection and tap Delete my account again.');
+      } else {
+        Alert.alert('Account not deleted', e instanceof Error ? e.message : 'Something went wrong. Please try again.');
+      }
       return;
     }
-    try {
-      await eraseFromPhone();
-    } finally {
-      await endSession(); // back to the sign-in screen
-    }
-    Alert.alert('Account deleted', 'Your data has been erased. You can uninstall the app now.');
+    await accountDeleted(); // erases this phone's copy and goes back to the sign-in screen
   }
 
   function confirm() {
@@ -65,7 +50,8 @@ export default function DeleteAccount() {
         <Muted style={{ marginTop: 12 }}>
           What stays: your number and internet address, for about a day, to stop misuse of sign-in codes. If you've had the
           ₹1 trial, we keep its date and a scrambled code made from your number until two years after the trial, only so it
-          can't be taken twice. Razorpay keeps its own records of any Premium payments.
+          can't be taken twice. A random code for each phone that was signed in also stays for up to 90 days, so that phone
+          knows to erase its copy. Razorpay keeps its own records of any Premium payments.
         </Muted>
       </Card>
       <Button kind="danger" label={busy ? 'Deleting…' : 'Delete my account'} disabled={busy} onPress={confirm} />

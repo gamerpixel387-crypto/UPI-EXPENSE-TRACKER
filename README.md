@@ -33,7 +33,7 @@ In the app: Settings, Delete account. Without the app: `/delete-account` on the 
 
 Kept: processed webhook ids, with the link to the person removed, and sign-in codes (with phone number and internet address) for a day, so that deleting an account doesn't reset the SMS limits. If the number has had the Rs 1 trial, the trial's date and an HMAC of the number also stay until two years after the trial, so that signing up again doesn't earn another (`backend/app/trials.py`).
 
-On the phone, the app erases its own copy and stops reading payment alerts until someone signs in again.
+On the phone, the app erases its own copy and stops reading payment alerts until someone signs in again. Other phones signed in to the account, and the phone of someone who used the web page, do the same the next time they reach the server: it answers 410 to a token of a deleted account. For that it keeps the hash of each random token, without a link to the person, until the token would have expired (90 days at most).
 
 ## Running
 
@@ -93,7 +93,7 @@ Point the app at your backend with `EXPO_PUBLIC_API_URL` (defaults to `http://10
 - **Serve the API over HTTPS only.** The session token is sent with every request. Behind a proxy, set uvicorn's `--forwarded-allow-ips`, or the per-address limit on codes counts everyone as one caller.
 - **Give Google Play the deletion link:** `https://<your server>/delete-account`, in Play Console under Data safety. Set the app's public name in `app/web.py`, and list in the Data safety form what is kept after deletion (see above).
 - **Set `TRIAL_HASH_KEY`** (see `.env.example`) to a secret of its own, back it up, and never change it. Without it payments stay off.
-- **Run `python -m app.daily` once a day** on the server. It erases old sign-in codes and trial records, and ends lapsed subscriptions.
+- **Run `python -m app.daily` once a day** on the server. It erases old sign-in codes, trial records and marks of deleted accounts, and ends lapsed subscriptions.
 - **On every deploy, back up the database and run `alembic upgrade head`** before starting the new version. The server refuses to start on a database of another version.
 - **Verify in sandboxes:** Razorpay test mode (that the Rs 1 addon is collected at UPI mandate auth with a future `start_at`, and which webhooks fire for it; that cancelling twice at the end of a paid month does no harm), and Sarvam's current STT/TTS field names (`app/ai/speech.py`).
 - **AA consent flow** (consent request, approval, FI fetch and decryption) is left to the provider SDK; `POST /v1/aa/fi-data` takes the decrypted data.

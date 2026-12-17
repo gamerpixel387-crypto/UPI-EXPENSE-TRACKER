@@ -128,6 +128,19 @@ class UserSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime)
 
 
+class DeletedSession(Base):
+    """A device that was signed in to an account when it was deleted. See app/accounts.py.
+
+    Only the hash of its random token, with no link to the person, until the token
+    would have expired anyway.
+    """
+
+    __tablename__ = "deleted_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class Transaction(Base):
     __tablename__ = "transactions"
 

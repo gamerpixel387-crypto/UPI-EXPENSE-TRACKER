@@ -1,4 +1,4 @@
-import { endSession, getToken } from './session';
+import { accountDeleted, endSession, getToken } from './session';
 
 const BASE = (process.env.EXPO_PUBLIC_API_URL ?? 'http://10.0.2.2:8000').replace(/\/$/, '') + '/v1';
 
@@ -28,6 +28,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     } catch {}
     // Signed out on the server. Ignore late replies to a token we no longer use.
     if (res.status === 401 && token && token === getToken()) await endSession();
+    // Not awaited: erasing waits for payments being sent, and this may be that request.
+    if (res.status === 410 && token && token === getToken()) void accountDeleted();
     throw new ApiError(res.status, detail || 'Something went wrong. Please try again.');
   }
   return res.json() as Promise<T>;

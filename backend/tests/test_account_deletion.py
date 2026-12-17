@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import re
+import threading
 from datetime import timedelta
 
 import httpx
@@ -10,11 +11,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from app import api, auth, budgets
+from app.accounts import delete_account
 from app.db import Base, get_db
 from app.main import app
 from app.models import (
     AssistantUsage,
     Budget,
+    DeletedSession,
     LoanOrDue,
     PaymentReport,
     Transaction,
@@ -24,6 +27,7 @@ from app.models import (
 )
 from app.payments import subscription as subs
 from app.payments.razorpay import RazorpayGateway
+from app.timeutil import utcnow
 from tests.conftest import NOW
 from tests.test_auth import bearer, sign_in
 from tests.test_subscription import FakeGateway, plans  # noqa: F401
@@ -91,7 +95,7 @@ def test_everything_goes_and_nobody_else_is_touched(client, db, user):
     assert db.scalar(select(func.count(User.id)).where(User.id == user.id)) == 0
     assert set(counts(db, other.id).values()) == {1}
     for t in (token, second_phone):
-        assert client.get("/v1/me", headers=bearer(t)).status_code == 401
+        assert client.get("/v1/me", headers=bearer(t)).status_code == 410  # the app then erases its copy
     assert client.get("/v1/me", headers=bearer(other_token)).status_code == 200
 
 
@@ -130,6 +134,74 @@ def test_deleting_does_not_reset_the_sms_limits(client):
     token = sign_in(client)["token"]
     client.delete("/v1/me", headers=bearer(token))
     assert client.post("/v1/auth/otp/request", json={"phone": "9123456789"}).status_code == 429
+
+
+# ------------------------------------ the answer got lost, or other devices
+
+
+def test_deleting_again_gives_the_same_answer(client, db, user):
+    token = fill_everything(db, user)
+    for _ in range(3):
+        r = client.delete("/v1/me", headers=bearer(token))
+        assert r.status_code == 200 and r.json() == {"ok": True}
+
+
+def test_deleting_again_never_touches_a_new_account(client, db):
+    old = sign_in(client)["token"]
+    client.delete("/v1/me", headers=bearer(old))
+    db.query(auth.OtpChallenge).delete()
+    new = sign_in(client)["token"]
+    assert client.delete("/v1/me", headers=bearer(old)).status_code == 200  # a very late resend
+    assert client.get("/v1/me", headers=bearer(new)).status_code == 200
+
+
+def test_only_devices_of_a_deleted_account_hear_that_it_is_gone(client, db, user):
+    here, signed_out = auth.create_session(db, user), auth.create_session(db, user)
+    auth.end_session(db, signed_out)
+    client.delete("/v1/me", headers=bearer(here))
+    assert client.post("/v1/transactions/batch", json=[], headers=bearer(here)).status_code == 410
+    for token in (signed_out, "made-up"):
+        assert client.get("/v1/me", headers=bearer(token)).status_code == 401
+        assert client.delete("/v1/me", headers=bearer(token)).status_code == 401
+
+
+def test_what_is_kept_about_devices(client, db, user):
+    token = fill_everything(db, user)
+    expired = auth.create_session(db, user, utcnow() - 2 * auth.SESSION_TTL)
+    client.delete("/v1/me", headers=bearer(token))
+    assert set(DeletedSession.__table__.columns.keys()) == {"token_hash", "expires_at"}  # nothing personal
+    assert len(db.scalars(select(DeletedSession)).all()) == 1 and not auth.account_was_deleted(db, expired)
+    assert auth.purge_deleted_sessions(db) == 0
+    later = utcnow() + auth.SESSION_TTL
+    assert not auth.account_was_deleted(db, token, later)  # even if the daily clean-up has not run
+    assert auth.purge_deleted_sessions(db, later) == 1
+
+
+def test_resend_while_the_first_is_still_deleting(sessions):
+    # Only PostgreSQL shows a missing lock: SQLite lets one writer in at a time anyway.
+    with sessions() as s:
+        person = User(phone="+919123456789", trial_used_at=utcnow())
+        s.add(person)
+        s.commit()
+        token = fill_everything(s, person)
+    gate, errors = threading.Barrier(4), []
+
+    def delete():
+        with sessions() as s:
+            me = auth.user_for_token(s, token)
+            s.rollback()
+            gate.wait(20)
+            try:
+                delete_account(s, me, FakeGateway)
+            except Exception as exc:
+                errors.append(exc)
+
+    threads = [threading.Thread(target=delete) for _ in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert errors == []
+    with sessions() as s:
+        assert s.scalars(select(User)).all() == [] and auth.account_was_deleted(s, token)
 
 
 # ---------------------------------------------------------------- AutoPay

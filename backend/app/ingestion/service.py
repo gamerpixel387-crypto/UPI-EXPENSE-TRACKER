@@ -26,13 +26,14 @@ from __future__ import annotations
 from datetime import timedelta
 from decimal import Decimal
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.ingestion.categorizer import categorize
-from app.models import PaymentReport, Transaction, User
+from app.locking import lock_user
+from app.models import PaymentReport, Transaction
 from app.schemas import TransactionIn
 from app.timeutil import to_naive_utc
 
@@ -142,22 +143,13 @@ def _create(db: Session, user_id: int, data: TransactionIn) -> Transaction:
     return txn
 
 
-def _one_at_a_time(db: Session, user_id: int) -> None:
-    """Make other requests for this user wait until we commit.
-
-    If an alert has no UPI reference, no constraint can match it to the bank's record of
-    the same payment. Arriving together, each would find nothing and both would be stored.
-    An UPDATE that changes nothing locks the user's row on PostgreSQL, the file on SQLite.
-    """
-    db.execute(update(User).where(User.id == user_id).values(phone=User.phone)
-               .execution_options(synchronize_session=False))
-
-
 def ingest_transaction(db: Session, user_id: int, data: TransactionIn) -> tuple[str, Transaction]:
     """Insert or reconcile one transaction. Commits. Returns (status, row)."""
     for attempt in range(2):
         try:
-            _one_at_a_time(db, user_id)
+            # If an alert has no UPI reference, no constraint can match it to the bank's record
+            # of the same payment. Arriving together, both would find nothing and be stored.
+            lock_user(db, user_id)
             existing = _find_exact(db, user_id, data) or _find_fuzzy(db, user_id, data)
             if existing is not None:
                 status, txn = "merged" if _merge(existing, data) else "duplicate", existing

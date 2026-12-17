@@ -15,9 +15,10 @@ from app.accounts import delete_account
 from app.ai import assistant
 from app.ai.ollama import OllamaUnavailable
 from app.ai.speech import get_speech_provider
+from app.auth import account_was_deleted
 from app.config import get_settings
 from app.db import get_db
-from app.deps import current_user, premium_user
+from app.deps import current_user, premium_user, session_token
 from app.finance import calculators as calc
 from app.ingestion.aa import normalise_fi_account
 from app.ingestion.service import ingest_batch, ingest_transaction
@@ -66,10 +67,12 @@ def update_me(body: ProfileIn, user: User = Depends(current_user),
 
 
 @router.delete("/me")
-def delete_me(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, bool]:
+def delete_me(db: Session = Depends(get_db), token: str = Depends(session_token)) -> dict[str, bool]:
     """Erase the account and all its data, for good."""
+    if account_was_deleted(db, token):
+        return {"ok": True}  # the first request worked, and its answer got lost
     try:
-        delete_account(db, user, _gateway)
+        delete_account(db, current_user(db, token), _gateway)
     except subs.PaymentsUnavailable:
         raise HTTPException(503, "We couldn't stop your AutoPay, so nothing was deleted. "
                                  "Try again in a few minutes.") from None

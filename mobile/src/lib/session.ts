@@ -54,6 +54,27 @@ export function forgetLastUser(): void {
   Storage.setItemSync(LAST_USER_KEY, 'deleted');
 }
 
+let erase: (() => Promise<void>) | null = null;
+let erasing: Promise<void> | null = null;
+
+/** What to do when the server says the account is gone. Set by erase.ts, which can't be imported here. */
+export function onAccountDeleted(work: () => Promise<void>): void {
+  erase = work;
+}
+
+/** The account is gone: erase this phone's copy and sign out. Several requests may find out at once. */
+export function accountDeleted(): Promise<void> {
+  erasing ??= (async () => {
+    try {
+      await erase?.();
+    } finally {
+      await endSession();
+      erasing = null;
+    }
+  })();
+  return erasing;
+}
+
 /** Forget the token. The root layout then shows the sign-in screen. */
 export async function endSession(): Promise<void> {
   set(null);

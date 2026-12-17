@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from app import trials
 from app.config import get_settings
-from app.models import OtpChallenge, User, UserSession
+from app.models import DeletedSession, OtpChallenge, User, UserSession
 from app.timeutil import utcnow
 
 log = logging.getLogger(__name__)
@@ -252,6 +252,18 @@ def user_for_token(db: Session, token: str, now: datetime | None = None) -> User
         session.last_used_at, session.expires_at = now, now + SESSION_TTL
         db.commit()
     return db.get(User, session.user_id)
+
+
+def account_was_deleted(db: Session, token: str, now: datetime | None = None) -> bool:
+    """This device was signed in to an account that has since been deleted."""
+    gone = db.get(DeletedSession, _hash_token(token))
+    return gone is not None and gone.expires_at > (now or utcnow())
+
+
+def purge_deleted_sessions(db: Session, now: datetime | None = None) -> int:
+    erased = db.execute(delete(DeletedSession).where(DeletedSession.expires_at <= (now or utcnow()))).rowcount
+    db.commit()
+    return erased
 
 
 def end_session(db: Session, token: str) -> None:

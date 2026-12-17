@@ -1,3 +1,4 @@
+import threading
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -7,7 +8,7 @@ from sqlalchemy import func, select
 from app.ingestion.aa import normalise_fi_account, parse_upi_narration
 from app.ingestion.categorizer import categorize
 from app.ingestion.service import ingest_batch, ingest_transaction
-from app.models import Transaction
+from app.models import Transaction, User
 from app.schemas import TransactionIn
 
 T0 = datetime(2026, 12, 14, 8, 0, 0)
@@ -235,3 +236,30 @@ def test_normalise_fi_account_keeps_only_upi():
 
 def test_normalise_handles_missing_transactions():
     assert normalise_fi_account({"maskedAccNumber": "12"}) == []
+
+
+def test_alert_and_bank_record_arriving_together_are_one_payment(sessions):
+    """The alert has no reference, so the unique constraint cannot catch this one."""
+    with sessions() as s:
+        s.add(User(id=1, phone="+919123456789"))
+        s.commit()
+    rounds, errors = 5, []
+
+    def report(gate, **fields):
+        with sessions() as s:
+            gate.wait(20)
+            try:
+                ingest_transaction(s, 1, tx(**fields))
+            except Exception as exc:
+                errors.append(exc)
+
+    for n in range(rounds):
+        gate = threading.Barrier(2)
+        same = {"amount": f"{100 + n}"}
+        threads = [threading.Thread(target=report, args=(gate,), kwargs={**same, "source": "NOTIFICATION", "upi_ref": None}),
+                   threading.Thread(target=report, args=(gate,), kwargs={**same, "source": "AA", "upi_ref": f"{n:012d}"})]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+    assert errors == []
+    with sessions() as s:
+        assert count(s) == rounds

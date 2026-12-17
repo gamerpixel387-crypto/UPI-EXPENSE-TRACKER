@@ -1,8 +1,9 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ScrollView, TextInput, View } from 'react-native';
 
 import { Button, Card, Muted, useTheme } from '../components/ui';
+import { newClientId } from '../ingestion/dedup';
 import { api } from '../lib/api';
 
 const CATEGORIES = ['Food & Dining', 'Commute/Fuel', 'Groceries', 'Bills & Utilities',
@@ -22,12 +23,20 @@ export default function AddExpense() {
   const [merchant, setMerchant] = useState('');
   const [category, setCategory] = useState<string | undefined>();
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const attempt = useRef({ form: '', id: '' });
 
   const valid = Number(amount) > 0;
 
   async function save() {
+    // Saving the same thing again after an error repeats the id: the first try may have worked.
+    const form = JSON.stringify([amount, merchant, category]);
+    if (attempt.current.form !== form) attempt.current = { form, id: newClientId() };
+    setBusy(true);
+    setError(null);
     try {
       await api.addTransaction({
+        client_id: attempt.current.id,
         amount: Number(amount).toFixed(2), type: 'DEBIT', merchant_name: merchant || undefined,
         category, timestamp: paidAt(at).toISOString(), source: 'MANUAL',
       });
@@ -35,6 +44,7 @@ export default function AddExpense() {
       else router.replace('/');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save.');
+      setBusy(false);
     }
   }
 
@@ -57,7 +67,7 @@ export default function AddExpense() {
         </View>
         <Muted style={{ marginTop: 8 }}>Leave the category empty to have it detected from the payee.</Muted>
         {error && <Muted style={{ color: t.danger }}>{error}</Muted>}
-        <Button label="Save" disabled={!valid} onPress={save} />
+        <Button label={busy ? 'Saving…' : 'Save'} disabled={!valid || busy} onPress={save} />
       </Card>
     </ScrollView>
   );

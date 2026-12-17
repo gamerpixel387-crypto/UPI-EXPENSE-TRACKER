@@ -90,6 +90,8 @@ export interface AssistantResult {
   audio_base64?: string | null;
 }
 export interface TxnIn {
+  /** The same for every attempt to send one payment. */
+  client_id: string;
   amount: string;
   type: 'DEBIT' | 'CREDIT';
   merchant_name?: string;

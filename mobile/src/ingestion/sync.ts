@@ -7,8 +7,8 @@ import Storage from 'expo-sqlite/kv-store';
 import { UpiListener } from '../../modules/upi-listener';
 import { api, type TxnIn } from '../lib/api';
 import { getToken } from '../lib/session';
-import { LocalDeduper, SETTLE_MS, type Entry } from './dedup';
-import { parseNotification, type ParsedTxn } from './parser';
+import { LocalDeduper, SETTLE_MS, type Entry, type TrackedTxn } from './dedup';
+import { parseNotification } from './parser';
 
 const SNAPSHOT_KEY = 'dedup_snapshot';
 
@@ -36,8 +36,9 @@ function persist() {
   Storage.setItemSync(SNAPSHOT_KEY, JSON.stringify(deduper.snapshot()));
 }
 
-function toApi(t: ParsedTxn): TxnIn {
+function toApi(t: TrackedTxn): TxnIn {
   return {
+    client_id: t.clientId,
     amount: t.amount.toFixed(2),
     type: t.type,
     merchant_name: t.merchantName,
@@ -108,13 +109,14 @@ async function send(): Promise<number> {
   if (!getToken()) return 0; // signed out: keep them for the next sign-in
   const ready = deduper.ready(Date.now());
   if (ready.length === 0) return 0;
+  persist(); // the ids must outlive the app being closed before the answer comes
   try {
     await api.addTransactions(ready.map(toApi));
     ready.forEach((t) => deduper.markSent(t));
     persist();
     return ready.length;
   } catch {
-    return 0; // offline: still unsent, so flush() schedules a retry
+    return 0; // offline, or the answer was lost: still unsent, so flush() schedules a retry
   }
 }
 

@@ -156,6 +156,20 @@ class Transaction(Base):
     )
 
 
+class PaymentReport(Base):
+    """The phone's own id for each payment it sent, so that sending it again changes nothing.
+
+    Not a column on the transaction: a typed-in payment and an alert can become one row.
+    """
+
+    __tablename__ = "payment_reports"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    transaction_id: Mapped[int] = mapped_column(
+        ForeignKey("transactions.id", ondelete="CASCADE"), index=True)
+
+
 class Budget(Base):
     __tablename__ = "budgets"
 

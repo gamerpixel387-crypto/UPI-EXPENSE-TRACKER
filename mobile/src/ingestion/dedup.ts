@@ -28,12 +28,24 @@ export const HISTORY_MS = 30 * 60_000;
 // Android reposts a notification when it updates; a real repeat payment takes longer.
 export const REPOST_MS = 15_000;
 
+/** A payment with the id that the server knows it by. See newClientId. */
+export type TrackedTxn = ParsedTxn & { clientId: string };
+
 export interface Entry {
-  txn: ParsedTxn;
+  txn: TrackedTxn;
   sources: string[];
   fingerprints: string[];
   firstSeen: number;
   sent: boolean;
+}
+
+/**
+ * Sent with a payment, and again with every retry of it. When the server's answer is
+ * lost we can't tell whether it was saved; with the id, sending it again is harmless.
+ */
+export function newClientId(): string {
+  const part = () => Math.random().toString(36).slice(2, 12).padEnd(10, '0');
+  return `${Date.now().toString(36)}-${part()}${part()}`;
 }
 
 export type OfferResult = 'new' | 'merged' | 'duplicate';
@@ -51,7 +63,8 @@ export class LocalDeduper {
   private entries: Entry[] = [];
 
   constructor(initial: Entry[] = []) {
-    this.entries = initial;
+    // Payments queued by an older version of the app have no id yet.
+    this.entries = initial.map((e) => (e.txn.clientId ? e : { ...e, txn: { ...e.txn, clientId: newClientId() } }));
   }
 
   private matches(e: Entry, t: ParsedTxn, fp: string): boolean {
@@ -74,7 +87,7 @@ export class LocalDeduper {
     const fp = fingerprint(t);
     const candidates = this.entries.filter((e) => this.matches(e, t, fp));
     if (candidates.length === 0) {
-      this.entries.push({ txn: { ...t }, sources: [t.sourceApp], fingerprints: [fp],
+      this.entries.push({ txn: { ...t, clientId: newClientId() }, sources: [t.sourceApp], fingerprints: [fp],
         firstSeen: now, sent: false });
       return 'new';
     }
@@ -99,7 +112,7 @@ export class LocalDeduper {
    * from when the alert was posted, so payments made while the app was closed are
    * ready at once: every report of them was drained in the same batch.
    */
-  ready(now: number): ParsedTxn[] {
+  ready(now: number): TrackedTxn[] {
     return this.entries.filter((e) => !e.sent && now - Math.min(e.firstSeen, e.txn.timestamp) >= SETTLE_MS).map((e) => e.txn);
   }
 
@@ -108,7 +121,7 @@ export class LocalDeduper {
     return this.entries.some((e) => !e.sent);
   }
 
-  markSent(t: ParsedTxn): void {
+  markSent(t: TrackedTxn): void {
     const e = this.entries.find((x) => x.txn === t);
     if (e) e.sent = true;
   }

@@ -22,6 +22,8 @@ class TransactionIn(BaseModel):
     source: Source
     category: str | None = None
     note: str | None = Field(default=None, max_length=500)
+    # Made by the phone once per payment and repeated on every retry.
+    client_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{16,64}$")
 
     @field_validator("category")
     @classmethod

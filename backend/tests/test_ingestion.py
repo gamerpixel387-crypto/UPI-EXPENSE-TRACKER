@@ -263,3 +263,84 @@ def test_alert_and_bank_record_arriving_together_are_one_payment(sessions):
     assert errors == []
     with sessions() as s:
         assert count(s) == rounds
+
+
+# ------------------------------------------------- the phone sends again
+
+ID, ID2 = "phone-made-id-0001", "phone-made-id-0002"
+
+
+@pytest.mark.parametrize("source", ["NOTIFICATION", "MANUAL"])
+def test_sending_again_after_a_lost_answer_changes_nothing(db, user, source):
+    again = tx(upi_ref=None, source=source, client_id=ID)
+    assert ingest_transaction(db, user.id, again)[0] == "created"
+    for _ in range(3):
+        assert ingest_transaction(db, user.id, again)[0] == "duplicate"
+    assert count(db) == 1
+
+
+def test_two_real_payments_have_two_ids(db, user):
+    for client_id in (ID, ID2):
+        assert ingest_transaction(db, user.id, tx(upi_ref=None, client_id=client_id))[0] == "created"
+    assert count(db) == 2
+
+
+def test_half_saved_batch_can_be_sent_again(db, user):
+    batch = [tx(amount=f"{n}", client_id=f"{ID}-{n}") for n in (10, 20, 30)]
+    ingest_batch(db, user.id, batch[:2])  # then the server stopped
+    assert ingest_batch(db, user.id, batch) == {"created": 1, "merged": 0, "duplicate": 2}
+
+
+def test_alert_that_joined_a_typed_in_payment_can_be_sent_again(db, user):
+    ingest_transaction(db, user.id, tx(source="MANUAL", client_id=ID))
+    alert = tx(client_id=ID2)
+    assert ingest_transaction(db, user.id, alert)[0] == "merged"
+    assert ingest_transaction(db, user.id, alert)[0] == "duplicate"
+    assert count(db) == 1
+
+
+def test_retry_brings_details_the_first_try_lacked(db, user):
+    ingest_transaction(db, user.id, tx(client_id=ID))
+    status, t = ingest_transaction(db, user.id, tx(client_id=ID, upi_ref="412345678901"))
+    assert status == "merged" and t.upi_ref == "412345678901" and count(db) == 1
+
+
+def test_retry_with_a_reference_that_is_already_stored_does_not_fail(db, user):
+    ingest_transaction(db, user.id, tx(client_id=ID))
+    ingest_transaction(db, user.id, tx(source="AA", upi_ref="412345678901", bank_account_last4="9999"))
+    status, t = ingest_transaction(db, user.id, tx(client_id=ID, upi_ref="412345678901"))
+    assert t.source == "AA" and status in ("merged", "duplicate")
+
+
+def test_ids_belong_to_one_person(db, user):
+    other = User(phone="+919000000000")
+    db.add(other)
+    db.commit()
+    for who in (user, other):
+        assert ingest_transaction(db, who.id, tx(client_id=ID))[0] == "created"
+
+
+def test_simultaneous_retries_are_one_payment(sessions):
+    with sessions() as s:
+        s.add(User(id=1, phone="+919123456789"))
+        s.commit()
+    gate, results = threading.Barrier(5), []
+
+    def send():
+        with sessions() as s:
+            gate.wait(20)
+            try:
+                results.append(ingest_transaction(s, 1, tx(client_id=ID))[0])
+            except Exception as exc:
+                results.append(exc)
+
+    threads = [threading.Thread(target=send) for _ in range(5)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(results, key=str) == ["created"] + ["duplicate"] * 4
+
+
+@pytest.mark.parametrize("bad", ["short", "x" * 65, "has spaces in it 123", "a" * 15 + "\x00"])
+def test_odd_ids_are_refused(bad):
+    with pytest.raises(ValueError):
+        tx(client_id=bad)

@@ -16,6 +16,7 @@ from app.models import (
     AssistantUsage,
     Budget,
     LoanOrDue,
+    PaymentReport,
     Transaction,
     User,
     UserSession,
@@ -61,6 +62,9 @@ def fill_everything(db, user):
         WebhookEvent(event_id=f"evt_{user.id}", event_type="subscription.charged", user_id=user.id, outcome="x"),
     ]
     db.add_all(rows)
+    db.flush()
+    rows.append(PaymentReport(user_id=user.id, client_id="phone-made-this-1", transaction_id=rows[0].id))
+    db.add(rows[-1])
     db.commit()
     token = auth.create_session(db, user)
     # A new table with user data must be added here, which proves it is erased too.

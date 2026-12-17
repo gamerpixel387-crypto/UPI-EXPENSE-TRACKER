@@ -12,7 +12,9 @@ and a manual entry. Rules, in order:
    incoming source. That last rule stops two genuine Rs 20 chai payments a few
    minutes apart from collapsing into one: each AA line can absorb at most one
    notification, and vice versa.
-3. Manual entries are never fuzzily merged into existing rows (the user may
+3. The phone sends again whatever it got no answer for. A repeated ``client_id`` is
+   the same report, even without a reference.
+4. Manual entries are never fuzzily merged into existing rows (the user may
    really have paid twice), but a later AA/notification record can absorb one.
 
 When AA confirms a record, AA's timestamp and reference win: it is the bank's
@@ -30,7 +32,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.ingestion.categorizer import categorize
-from app.models import Transaction, User
+from app.models import PaymentReport, Transaction, User
 from app.schemas import TransactionIn
 from app.timeutil import to_naive_utc
 
@@ -40,15 +42,25 @@ def _seen_flag(source: str) -> str | None:
 
 
 def _find_exact(db: Session, user_id: int, data: TransactionIn) -> Transaction | None:
-    if not data.upi_ref:
-        return None
-    return db.scalar(
-        select(Transaction).where(
-            Transaction.user_id == user_id,
-            Transaction.upi_ref == data.upi_ref,
-            Transaction.type == data.type,
+    found = None
+    if data.upi_ref:
+        found = db.scalar(
+            select(Transaction).where(
+                Transaction.user_id == user_id,
+                Transaction.upi_ref == data.upi_ref,
+                Transaction.type == data.type,
+            )
         )
-    )
+    if found is None and data.client_id:
+        report = db.get(PaymentReport, (user_id, data.client_id))
+        found = db.get(Transaction, report.transaction_id) if report else None
+    return found
+
+
+def _remember(db: Session, user_id: int, data: TransactionIn, txn: Transaction) -> None:
+    """In the same commit as the payment itself: neither is ever stored without the other."""
+    if data.client_id and db.get(PaymentReport, (user_id, data.client_id)) is None:
+        db.add(PaymentReport(user_id=user_id, client_id=data.client_id, transaction_id=txn.id))
 
 
 def _find_fuzzy(db: Session, user_id: int, data: TransactionIn) -> Transaction | None:
@@ -148,12 +160,12 @@ def ingest_transaction(db: Session, user_id: int, data: TransactionIn) -> tuple[
             _one_at_a_time(db, user_id)
             existing = _find_exact(db, user_id, data) or _find_fuzzy(db, user_id, data)
             if existing is not None:
-                status = "merged" if _merge(existing, data) else "duplicate"
-                db.commit()
-                return status, existing
-            txn = _create(db, user_id, data)
+                status, txn = "merged" if _merge(existing, data) else "duplicate", existing
+            else:
+                status, txn = "created", _create(db, user_id, data)
+            _remember(db, user_id, data, txn)
             db.commit()
-            return "created", txn
+            return status, txn
         except IntegrityError:
             # A concurrent request inserted the same upi_ref first; retry as a merge.
             db.rollback()

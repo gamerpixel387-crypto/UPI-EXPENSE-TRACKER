@@ -13,7 +13,7 @@ mobile/    Expo SDK 58 (React Native) + a local Android native module
 
 | Module | Where | Notes |
 |---|---|---|
-| A. Ingestion + categorisation | `mobile/src/ingestion/parser.ts`, `dedup.ts`; `backend/app/ingestion/` | Notifications are parsed **on the phone**; only amount/payee/ref/time are sent. AA statements are normalised from ReBIT JSON (`ingestion/aa.py`). The server reconciles notification ↔ AA ↔ manual entries so nothing is double-counted. |
+| A. Ingestion + categorisation | `mobile/src/ingestion/parser.ts`, `dedup.ts`; `backend/app/ingestion/` | Notifications are parsed **on the phone**; only amount/payee/ref/time are sent, with a random id so that a resent payment is recognised. AA statements are normalised from ReBIT JSON (`ingestion/aa.py`). The server reconciles notification ↔ AA ↔ manual entries so nothing is double-counted. |
 | A. 30-day leak audit | `backend/app/insights.py` | Free onboarding hook (`GET /v1/insights/leak-audit`). |
 | B. Limits + cooling-off nudge | `backend/app/budgets.py`; `mobile/modules/upi-listener` | Server decides *whether* to nudge (cached, Redis or in-memory); the phone stores that decision so the overlay works offline. Launch detection uses Usage Access, not Accessibility. |
 | C. Habit substitution | `backend/app/insights.py` | Uses `habit_opportunity_cost` from the calculator module. |
@@ -61,7 +61,7 @@ Claude needs credentials: `ant auth login` locally, or `ANTHROPIC_API_KEY` in `b
 After changing `backend/app/models.py`:
 
 ```bash
-alembic revision --autogenerate --rev-id 0002 -m "what changed"   # the next number
+alembic revision --autogenerate --rev-id 0003 -m "what changed"   # the next number
 alembic upgrade head
 ```
 

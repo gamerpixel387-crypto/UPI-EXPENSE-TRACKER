@@ -22,6 +22,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -172,6 +173,9 @@ class Budget(Base):
         ),
         CheckConstraint("period IN ('DAILY','WEEKLY','MONTHLY')", name="ck_budgets_period"),
         UniqueConstraint("user_id", "period", "category", name="uq_budgets_user_period_cat"),
+        # That one treats every NULL category as different, so overall limits need their own.
+        Index("uq_budgets_user_period_overall", "user_id", "period", unique=True,
+              sqlite_where=text("category IS NULL"), postgresql_where=text("category IS NULL")),
     )
 
 

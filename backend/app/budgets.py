@@ -15,6 +15,7 @@ from decimal import Decimal
 from typing import Any, Protocol
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -148,18 +149,25 @@ def get_status(db: Session, user_id: int, now: datetime | None = None) -> dict[s
 
 def upsert_budget(db: Session, user_id: int, period: str, limit_amount: Decimal,
                   category: str | None, alert_threshold_pct: int) -> Budget:
-    budget = db.scalar(
-        select(Budget).where(
-            Budget.user_id == user_id,
-            Budget.period == period,
-            Budget.category.is_(None) if category is None else Budget.category == category,
-        )
+    find = select(Budget).where(
+        Budget.user_id == user_id,
+        Budget.period == period,
+        Budget.category.is_(None) if category is None else Budget.category == category,
     )
-    if budget is None:
-        budget = Budget(user_id=user_id, period=period, category=category)
-        db.add(budget)
-    budget.limit_amount = limit_amount
-    budget.alert_threshold_pct = alert_threshold_pct
-    db.commit()
+    for attempt in range(2):
+        budget = db.scalar(find)
+        if budget is None:
+            budget = Budget(user_id=user_id, period=period, category=category)
+            db.add(budget)
+        budget.limit_amount = limit_amount
+        budget.alert_threshold_pct = alert_threshold_pct
+        try:
+            db.commit()
+            break
+        except IntegrityError:
+            # A simultaneous request (a double tap) created the same limit first: update that one.
+            db.rollback()
+            if attempt == 1:
+                raise
     get_cache().invalidate_user(user_id)
     return budget

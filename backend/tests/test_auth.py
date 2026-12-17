@@ -3,13 +3,12 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, select
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import func, select
 
 from app import auth
 from app.auth import AuthError
 from app.config import Settings, get_settings
-from app.db import Base, get_db
+from app.db import get_db
 from app.main import app
 from app.models import OtpChallenge, User, UserSession
 from app.timeutil import utcnow
@@ -161,11 +160,8 @@ def test_daily_clean_up_erases_old_codes_only(db):
     assert auth.purge_codes(db, NOW + timedelta(hours=25)) == 1
 
 
-def _in_parallel(tmp_path, n, work):
+def _in_parallel(make, n, work):
     """Run ``work(session)`` in n threads at once, each with its own connection."""
-    engine = create_engine(f"sqlite:///{tmp_path / 'race.db'}", connect_args={"timeout": 30})
-    Base.metadata.create_all(engine)
-    make = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with make() as s:
         code = auth.request_code(s, PHONE, "1.1.1.1", FakeSender(), NOW)
     gate, results = threading.Barrier(n), []
@@ -181,25 +177,24 @@ def _in_parallel(tmp_path, n, work):
     threads = [threading.Thread(target=run) for _ in range(n)]
     [t.start() for t in threads]
     [t.join() for t in threads]
-    engine.dispose()
     assert len(results) == n
     return results
 
 
-def test_parallel_guesses_share_the_limit(tmp_path):
-    results = _in_parallel(tmp_path, 12, lambda s, code: auth.verify_code(s, PHONE, wrong(code), NOW))
+def test_parallel_guesses_share_the_limit(sessions):
+    results = _in_parallel(sessions, 12, lambda s, code: auth.verify_code(s, PHONE, wrong(code), NOW))
     assert results.count("That code is wrong or has expired.") == auth.MAX_ATTEMPTS
     assert sum("Too many" in r for r in results) == 12 - auth.MAX_ATTEMPTS
 
 
-def test_parallel_sign_ins_with_one_code(tmp_path):
-    results = _in_parallel(tmp_path, 4, lambda s, code: auth.verify_code(s, PHONE, code, NOW))
+def test_parallel_sign_ins_with_one_code(sessions):
+    results = _in_parallel(sessions, 4, lambda s, code: auth.verify_code(s, PHONE, code, NOW))
     assert results.count("ok") == 1
 
 
-def test_parallel_requests_send_at_most_one_code(tmp_path):
+def test_parallel_requests_send_at_most_one_code(sessions):
     later = NOW + timedelta(minutes=1)
-    results = _in_parallel(tmp_path, 8, lambda s, _: ask(s, later) and "ok")
+    results = _in_parallel(sessions, 8, lambda s, _: ask(s, later) and "ok")
     assert results.count("ok") <= 1
 
 

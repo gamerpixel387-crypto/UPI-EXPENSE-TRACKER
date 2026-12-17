@@ -8,7 +8,8 @@ from app.ai.assistant import get_client
 from app.api import router
 from app.auth_api import router as auth_router
 from app.config import get_settings
-from app.db import Base, engine
+from app.db import engine
+from app.migrations import require_latest
 from app.web import router as web_router
 
 log = logging.getLogger(__name__)
@@ -16,8 +17,7 @@ log = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    # MVP convenience. Switch to Alembic migrations before the first production deploy.
-    Base.metadata.create_all(engine)
+    require_latest(engine)
     if get_settings().otp_provider == "dev":
         log.warning("OTP_PROVIDER=dev: sign-in codes are written to this log, not sent by SMS")
     if get_settings().assistant_provider == "ollama":

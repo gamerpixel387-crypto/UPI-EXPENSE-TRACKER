@@ -48,12 +48,26 @@ pip install -e ".[dev]"
 pytest --cov=app --cov-report=term-missing
 cp .env.example .env                                 # fill in keys
 docker compose up -d                                 # Postgres + Redis (optional: SQLite works for dev)
+alembic upgrade head                                 # create or update the database
 uvicorn app.main:app --reload
 ```
 
 The voice assistant runs on Claude or, for free local development, on [Ollama](https://ollama.com): set `ASSISTANT_PROVIDER=ollama` in `backend/.env` and run `ollama pull qwen3.5:4b`. Use Claude for real users: one PC answers one question at a time.
 
 Claude needs credentials: `ant auth login` locally, or `ANTHROPIC_API_KEY` in `backend/.env` (restart the backend after changing it).
+
+### Changing the database
+
+After changing `backend/app/models.py`:
+
+```bash
+alembic revision --autogenerate --rev-id 0002 -m "what changed"   # the next number
+alembic upgrade head
+```
+
+Read the new file in `backend/app/migrations/versions` before running it. Alembic doesn't notice changed `CHECK` rules or renamed columns: it would drop the old column with its data and add an empty one. A test fails if the migrations and the models disagree.
+
+The tests use SQLite. To run them on PostgreSQL, set `TEST_DATABASE_URL` to an empty database; everything in it is deleted.
 
 ### Mobile
 
@@ -80,7 +94,7 @@ Point the app at your backend with `EXPO_PUBLIC_API_URL` (defaults to `http://10
 - **Give Google Play the deletion link:** `https://<your server>/delete-account`, in Play Console under Data safety. Set the app's public name in `app/web.py`, and list in the Data safety form what is kept after deletion (see above).
 - **Set `TRIAL_HASH_KEY`** (see `.env.example`) to a secret of its own, back it up, and never change it. Without it payments stay off.
 - **Run `python -m app.daily` once a day** on the server. It erases old sign-in codes and trial records, and ends lapsed subscriptions.
-- **Tables are created at startup.** Add Alembic migrations before the first production deploy.
+- **On every deploy, back up the database and run `alembic upgrade head`** before starting the new version. The server refuses to start on a database of another version.
 - **Verify in sandboxes:** Razorpay test mode (that the Rs 1 addon is collected at UPI mandate auth with a future `start_at`, and which webhooks fire for it), and Sarvam's current STT/TTS field names (`app/ai/speech.py`).
 - **AA consent flow** (consent request, approval, FI fetch and decryption) is left to the provider SDK; `POST /v1/aa/fi-data` takes the decrypted data.
 - **Play Store declarations:** notification access, Usage Access and "display over other apps" each need a prominent in-app disclosure (the onboarding screen has one) and a Play Console declaration.

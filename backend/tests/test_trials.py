@@ -6,12 +6,10 @@ from datetime import timedelta
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
-from sqlalchemy.orm import sessionmaker
 
 from app import auth, trials
 from app.accounts import delete_account
 from app.config import Settings, get_settings
-from app.db import Base, make_engine
 from app.models import UsedTrial, User
 from app.payments import subscription as subs
 from app.timeutil import utcnow
@@ -103,11 +101,8 @@ def test_forgotten_two_years_after_the_trial(db):
     assert db.scalars(select(UsedTrial)).all() == []
 
 
-def test_two_simultaneous_deletions(tmp_path, monkeypatch):
-    engine = make_engine(f"sqlite:///{tmp_path / 'race.db'}")
-    Base.metadata.create_all(engine)
-    make = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
-    with make() as one, make() as two:
+def test_two_simultaneous_deletions(sessions, monkeypatch):
+    with sessions() as one, sessions() as two:
         one.add(User(phone=PHONE, trial_used_at=utcnow()))
         one.commit()
         mine, theirs = one.scalars(select(User)).one(), two.scalars(select(User)).one()
@@ -120,10 +115,9 @@ def test_two_simultaneous_deletions(tmp_path, monkeypatch):
         one.rollback()
         monkeypatch.setattr(one, "merge", merge_after_the_other_request)
         delete_account(one, mine, FakeGateway)
-    with make() as check:
+    with sessions() as check:
         assert check.scalars(select(User)).all() == []
         assert len(check.scalars(select(UsedTrial)).all()) == 1
-    engine.dispose()
 
 
 def test_without_a_key_no_trial_is_sold_but_deletion_still_works(client, db, gateway, monkeypatch, caplog):  # noqa: F811

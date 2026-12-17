@@ -25,10 +25,40 @@ from app.models import User
 NOW = datetime(2026, 12, 14, 9, 0, 0)
 
 
+# Set this to run everything on PostgreSQL instead. Everything in it is deleted: use an empty database.
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+
+
+def _empty_postgres():
+    eng = make_engine(TEST_DATABASE_URL)
+    with eng.begin() as connection:
+        connection.exec_driver_sql("DROP SCHEMA public CASCADE")
+        connection.exec_driver_sql("CREATE SCHEMA public")
+    return eng
+
+
 @pytest.fixture()
 def engine():
-    eng = make_engine("sqlite://", poolclass=StaticPool)
+    eng = _empty_postgres() if TEST_DATABASE_URL else make_engine("sqlite://", poolclass=StaticPool)
     Base.metadata.create_all(eng)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture()
+def sessions(tmp_path):
+    """Makes sessions that each have their own connection, for tests of simultaneous requests."""
+    eng = _empty_postgres() if TEST_DATABASE_URL else make_engine(
+        f"sqlite:///{tmp_path / 'race.db'}", connect_args={"timeout": 30})
+    Base.metadata.create_all(eng)
+    yield sessionmaker(bind=eng, autoflush=False, expire_on_commit=False)
+    eng.dispose()
+
+
+@pytest.fixture()
+def empty_engine(tmp_path):
+    """A database with no tables at all, for the migration tests."""
+    eng = _empty_postgres() if TEST_DATABASE_URL else make_engine(f"sqlite:///{tmp_path / 'empty.db'}")
     yield eng
     eng.dispose()
 

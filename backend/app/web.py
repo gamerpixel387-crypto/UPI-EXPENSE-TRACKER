@@ -34,6 +34,16 @@ button:disabled { opacity: .5; cursor: default }
 _SCRIPT = """
 const $ = (id) => document.getElementById(id);
 let phone = '', token = null;
+const ids = {};
+
+// The same id when the same thing is sent again, so that a lost answer does no harm.
+function idFor(step, value) {
+  if (ids[step]?.value !== value) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    ids[step] = { value, id: Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('') };
+  }
+  return ids[step].id;
+}
 
 async function call(path, method, body) {
   let res;
@@ -69,13 +79,15 @@ function finish(message) { token = null; $('result').textContent = message; show
 
 on('phone-step', 'submit', async () => {
   phone = $('phone').value;
-  const r = await call('/auth/otp/request', 'POST', { phone });
+  const r = await call('/auth/otp/request', 'POST', { phone, client_id: idFor('phone', phone) });
+  delete ids.phone;
   $('code').value = '';
   show('code', r.test_code ? `Test mode: no SMS is sent. Type ${r.test_code}.` : `We sent a 6-digit code to ${phone}.`);
 });
 
 on('code-step', 'submit', async () => {
-  const r = await call('/auth/otp/verify', 'POST', { phone, code: $('code').value.trim() });
+  const code = $('code').value.trim();
+  const r = await call('/auth/otp/verify', 'POST', { phone, code, client_id: idFor('code', code) });
   token = r.token;
   if (!r.is_new) return show('confirm');
   await call('/me', 'DELETE'); // checking the code made an empty account: remove it again

@@ -96,6 +96,9 @@ class OtpChallenge(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime)
+    # The phone's own ids for asking for this code and for using it, to recognise a resend.
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    verify_id: Mapped[str | None] = mapped_column(String(64))
 
     __table_args__ = (
         Index("ix_otp_phone_time", "phone", "created_at"),

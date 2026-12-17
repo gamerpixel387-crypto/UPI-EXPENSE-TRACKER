@@ -8,6 +8,9 @@ which also caps the SMS bill if someone abuses the endpoint.
 Sessions: an opaque 256-bit token, stored hashed. Every request loads the user
 from the database anyway, so a JWT would save nothing, and a stored session can
 be revoked at once when the user signs out or loses the phone.
+
+Lost answers: a request that is sent again carries the same ``client_id``, which is
+random and known only to that phone. It gets the same answer, not "wrong code".
 """
 
 from __future__ import annotations
@@ -120,12 +123,23 @@ def purge_codes(db: Session, now: datetime | None = None) -> int:
     return erased
 
 
+def _latest(db: Session, phone: str) -> OtpChallenge | None:
+    return db.scalar(select(OtpChallenge).where(OtpChallenge.phone == phone)
+                     .order_by(OtpChallenge.id.desc()).limit(1))
+
+
 def request_code(db: Session, phone: str, ip: str, sender: CodeSender | None,
-                 now: datetime | None = None) -> str:
-    """Create and send a code. Says nothing about whether the number has an account."""
+                 now: datetime | None = None, client_id: str | None = None) -> str | None:
+    """Create and send a code. Says nothing about whether the number has an account.
+
+    Returns None if this very request has already sent one.
+    """
     if sender is None:
         raise AuthError(503, "Sign-in isn't available yet.")
     now = now or utcnow()
+    last = _latest(db, phone)
+    if client_id and last and last.request_id == client_id and last.consumed_at is None and last.expires_at > now:
+        return None
     ip = _ip_bucket(ip)
     _check_limits(db, phone, ip, now)
     purge_codes(db, now)
@@ -133,7 +147,7 @@ def request_code(db: Session, phone: str, ip: str, sender: CodeSender | None,
     code = f"{secrets.randbelow(1_000_000):06d}"
     salt = secrets.token_hex(16)
     challenge = OtpChallenge(phone=phone, ip=ip, salt=salt, code_hash=_hash_code(code, salt),
-                             expires_at=now + CODE_TTL, created_at=now)
+                             expires_at=now + CODE_TTL, created_at=now, request_id=client_id)
     db.add(challenge)
     db.commit()
     try:
@@ -154,13 +168,25 @@ def request_code(db: Session, phone: str, ip: str, sender: CodeSender | None,
     return code
 
 
-def verify_code(db: Session, phone: str, code: str, now: datetime | None = None) -> None:
+def _accepted_before(db: Session, ch: OtpChallenge, code: str, client_id: str | None) -> bool:
+    """This code was accepted from this same attempt, and only the answer got lost."""
+    db.refresh(ch)
+    return bool(client_id and ch.consumed_at and ch.verify_id
+                and hmac.compare_digest(ch.verify_id, client_id)
+                and hmac.compare_digest(_hash_code(code, ch.salt), ch.code_hash))
+
+
+def verify_code(db: Session, phone: str, code: str, now: datetime | None = None,
+                client_id: str | None = None) -> OtpChallenge:
     """Raises unless ``code`` is the latest unused code for ``phone``."""
     now = now or utcnow()
     wrong = AuthError(401, "That code is wrong or has expired.")
-    ch = db.scalar(select(OtpChallenge).where(OtpChallenge.phone == phone)
-                   .order_by(OtpChallenge.id.desc()).limit(1))
-    if ch is None or ch.consumed_at is not None or ch.expires_at <= now:
+    ch = _latest(db, phone)
+    if ch is None or ch.expires_at <= now:
+        raise wrong
+    if ch.consumed_at is not None:
+        if _accepted_before(db, ch, code, client_id):
+            return ch
         raise wrong
 
     # Count the guess before checking it, in one statement: parallel requests cannot
@@ -170,16 +196,19 @@ def verify_code(db: Session, phone: str, code: str, now: datetime | None = None)
     ).values(attempts=OtpChallenge.attempts + 1).execution_options(synchronize_session=False)).rowcount
     db.commit()
     if not counted:
+        if _accepted_before(db, ch, code, client_id):  # by the same request, still in progress
+            return ch
         raise AuthError(401, "Too many wrong tries. Ask for a new code.")
     if not hmac.compare_digest(_hash_code(code, ch.salt), ch.code_hash):
         raise wrong
 
     used = db.execute(update(OtpChallenge).where(
         OtpChallenge.id == ch.id, OtpChallenge.consumed_at.is_(None),
-    ).values(consumed_at=now).execution_options(synchronize_session=False)).rowcount
+    ).values(consumed_at=now, verify_id=client_id).execution_options(synchronize_session=False)).rowcount
     db.commit()
-    if not used:  # the same code was accepted by a simultaneous request
-        raise wrong
+    if not used and not _accepted_before(db, ch, code, client_id):
+        raise wrong  # the code was accepted by somebody else's simultaneous request
+    return ch
 
 
 def get_or_create_user(db: Session, phone: str) -> tuple[User, bool]:

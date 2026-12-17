@@ -3,6 +3,7 @@ import hmac
 import json
 from datetime import timedelta
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -208,7 +209,15 @@ def test_subscription_endpoints(client, uid, monkeypatch):
         def cancel_subscription(self, sid, at_cycle_end):
             return {}
 
-    monkeypatch.setattr(api, "_gateway", lambda: GW())
+        def subscription_status(self, sid):
+            if self.down:
+                raise httpx.ConnectError("down")
+            return "active"
+
+        down = False
+
+    gw = GW()
+    monkeypatch.setattr(api, "_gateway", lambda: gw)
     monkeypatch.setattr(get_settings(), "razorpay_monthly_plan_id", "plan_m")
     assert client.post("/v1/subscription/checkout?plan=weekly", headers=h(uid)).status_code == 422
     assert client.get("/v1/subscription", headers=h(uid)).json()["trial_available"] is True
@@ -230,8 +239,13 @@ def test_subscription_endpoints(client, uid, monkeypatch):
     assert sub["trial_available"] is False
     assert client.post("/v1/subscription/checkout", headers=h(uid)).status_code == 409
 
-    assert client.post("/v1/subscription/cancel", headers=h(uid)).json()["status"] == "cancelled"
-    assert client.post("/v1/subscription/cancel", headers=h(uid)).status_code == 409
+    gw.down = True
+    r = client.post("/v1/subscription/cancel", headers=h(uid))
+    assert r.status_code == 503 and "stop AutoPay in your UPI app" in r.json()["detail"]
+    assert client.get("/v1/subscription", headers=h(uid)).json()["status"] == "trial"
+    gw.down = False
+    for _ in range(2):  # the second one: the answer to the first got lost
+        assert client.post("/v1/subscription/cancel", headers=h(uid)).json()["status"] == "cancelled"
 
 
 def test_gateway_requires_keys(monkeypatch):

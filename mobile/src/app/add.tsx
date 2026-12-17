@@ -1,10 +1,10 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { ScrollView, TextInput, View } from 'react-native';
 
 import { Button, Card, Muted, useTheme } from '../components/ui';
-import { newClientId } from '../ingestion/dedup';
 import { api } from '../lib/api';
+import { useAttempt } from '../lib/attempt';
 
 const CATEGORIES = ['Food & Dining', 'Commute/Fuel', 'Groceries', 'Bills & Utilities',
   'Shopping/Impulse', 'EMI/Loans', 'Transfers', 'Other'];
@@ -24,19 +24,16 @@ export default function AddExpense() {
   const [category, setCategory] = useState<string | undefined>();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const attempt = useRef({ form: '', id: '' });
+  const attempt = useAttempt();
 
   const valid = Number(amount) > 0;
 
   async function save() {
-    // Saving the same thing again after an error repeats the id: the first try may have worked.
-    const form = JSON.stringify([amount, merchant, category]);
-    if (attempt.current.form !== form) attempt.current = { form, id: newClientId() };
     setBusy(true);
     setError(null);
     try {
       await api.addTransaction({
-        client_id: attempt.current.id,
+        client_id: attempt.idFor(JSON.stringify([amount, merchant, category])),
         amount: Number(amount).toFixed(2), type: 'DEBIT', merchant_name: merchant || undefined,
         category, timestamp: paidAt(at).toISOString(), source: 'MANUAL',
       });

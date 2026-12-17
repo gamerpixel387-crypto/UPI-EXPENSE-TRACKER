@@ -3,6 +3,7 @@ import hmac
 import json
 from datetime import datetime, timedelta, timezone
 
+import httpx
 import pytest
 
 from app.models import User
@@ -289,3 +290,53 @@ def test_expire_lapsed(db, user):
 ])
 def test_has_premium(status, fields, expected):
     assert subs.has_premium(User(phone="1", subscription_status=status, **fields), NOW) is expected
+
+
+# ---------------------------------------------------- cancelling goes wrong
+
+
+def paying(db, user, gw):
+    checkout(db, user, gw)
+    subs.handle_webhook(db, "e1", event("subscription.charged", payment_amount=9900,
+                                        current_end=unix(NOW + timedelta(days=30))), NOW)
+
+
+def failing(monkeypatch, gw, exc):
+    def fail(*a, **k):
+        raise exc
+    monkeypatch.setattr(gw, "cancel_subscription", fail)
+
+
+REFUSED = httpx.HTTPStatusError("no", request=httpx.Request("POST", "https://x"), response=httpx.Response(400))
+
+
+@pytest.mark.parametrize("start", [start_trial, paying])
+def test_second_tap_on_cancel_gives_the_same_answer(db, user, start):
+    gw = FakeGateway()
+    start(db, user, gw)
+    first = subs.cancel(db, user, gw, NOW)
+    assert subs.cancel(db, user, gw, NOW + timedelta(minutes=1)) == first
+    assert len(gw.cancelled) == 1
+
+
+@pytest.mark.parametrize("start", [start_trial, paying])
+@pytest.mark.parametrize("exc", [httpx.ConnectError("down"), httpx.ReadTimeout("slow"), REFUSED])
+def test_not_cancelled_unless_razorpay_agrees(db, user, monkeypatch, start, exc):
+    gw = FakeGateway()
+    start(db, user, gw)
+    before = user.subscription_status
+    failing(monkeypatch, gw, exc)
+    with pytest.raises(subs.PaymentsUnavailable):
+        subs.cancel(db, user, gw, NOW)
+    assert user.subscription_status == before and user.access_until is None
+
+
+@pytest.mark.parametrize("start", [start_trial, paying])
+def test_already_cancelled_at_razorpay_counts_as_cancelled(db, user, monkeypatch, start):
+    """It worked the first time, but Razorpay's answer to us got lost."""
+    gw = FakeGateway()
+    start(db, user, gw)
+    gw.status = "cancelled"
+    failing(monkeypatch, gw, REFUSED)
+    assert subs.cancel(db, user, gw, NOW)["status"] == "cancelled"
+    assert subs.has_premium(user, NOW + timedelta(days=5))

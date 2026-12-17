@@ -68,9 +68,9 @@ export default function Settings() {
           try {
             await api.cancel();
           } catch (e) {
-            showError('Not cancelled', e);
-            return;
+            showError('Not cancelled yet', e);
           }
+          // After an error too: it may have worked with only the answer lost.
           api.subscription().then(setSub).catch(() => setSubFailed(true));
         } },
       ],

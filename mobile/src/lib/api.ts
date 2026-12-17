@@ -105,12 +105,12 @@ export interface TxnIn {
 }
 
 export const api = {
-  requestCode: (phone: string) =>
+  requestCode: (phone: string, client_id: string) =>
     request<{ expires_in: number; resend_after: number; test_code?: string }>(
-      '/auth/otp/request', { method: 'POST', body: json({ phone }) }),
-  verifyCode: (phone: string, code: string) =>
+      '/auth/otp/request', { method: 'POST', body: json({ phone, client_id }) }),
+  verifyCode: (phone: string, code: string, client_id: string) =>
     request<{ token: string; user_id: number; is_new: boolean }>(
-      '/auth/otp/verify', { method: 'POST', body: json({ phone, code }) }),
+      '/auth/otp/verify', { method: 'POST', body: json({ phone, code, client_id }) }),
   logout: (everywhere: boolean) =>
     request(everywhere ? '/auth/logout-all' : '/auth/logout', { method: 'POST' }),
   deleteAccount: () => request('/me', { method: 'DELETE' }),

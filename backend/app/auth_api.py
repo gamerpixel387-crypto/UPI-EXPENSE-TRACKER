@@ -37,13 +37,13 @@ def request_otp(body: OtpRequest, request: Request, db: Session = Depends(get_db
     # Behind a proxy, set uvicorn's --forwarded-allow-ips so this is the caller's address.
     ip = request.client.host if request.client else "unknown"
     try:
-        code = auth.request_code(db, auth.normalise_phone(body.phone), ip, sender)
+        code = auth.request_code(db, auth.normalise_phone(body.phone), ip, sender, client_id=body.client_id)
     except auth.AuthError as exc:
         raise _http(exc) from None
     return {
         "expires_in": int(auth.CODE_TTL.total_seconds()),
         "resend_after": int(auth.RESEND_AFTER.total_seconds()),
-        **({"test_code": code} if isinstance(sender, auth.DevSender) and _is_local(request) else {}),
+        **({"test_code": code} if code and isinstance(sender, auth.DevSender) and _is_local(request) else {}),
     }
 
 
@@ -51,10 +51,12 @@ def request_otp(body: OtpRequest, request: Request, db: Session = Depends(get_db
 def verify_otp(body: OtpVerify, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         phone = auth.normalise_phone(body.phone)
-        auth.verify_code(db, phone, body.code)
+        challenge = auth.verify_code(db, phone, body.code, client_id=body.client_id)
     except auth.AuthError as exc:
         raise _http(exc) from None
     user, is_new = auth.get_or_create_user(db, phone)
+    # Also when this code made the account a moment ago and the answer got lost.
+    is_new = is_new or user.created_at >= challenge.created_at
     return {"token": auth.create_session(db, user), "user_id": user.id, "is_new": is_new}
 
 

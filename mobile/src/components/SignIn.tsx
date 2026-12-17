@@ -3,6 +3,7 @@ import { TextInput } from 'react-native';
 
 import { clearTracked } from '../ingestion/sync';
 import { api } from '../lib/api';
+import { useAttempt } from '../lib/attempt';
 import { isNewOwner, startSession } from '../lib/session';
 import { Body, Button, Card, Muted, Title, useTheme } from './ui';
 
@@ -19,6 +20,8 @@ export function SignIn({ onDone }: { onDone: (isNew: boolean) => void }) {
   const [wait, setWait] = useState(0); // seconds until another code can be sent
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const sending = useAttempt();
+  const entering = useAttempt();
 
   useEffect(() => {
     if (wait <= 0) return;
@@ -30,7 +33,8 @@ export function SignIn({ onDone }: { onDone: (isNew: boolean) => void }) {
     setBusy(true);
     setError(null);
     try {
-      const r = await api.requestCode(phone);
+      const r = await api.requestCode(phone, sending.idFor(phone));
+      sending.done(); // "Send a new code" must really send one
       setTestCode(r.test_code ?? null);
       setWait(r.resend_after);
       setCode('');
@@ -47,7 +51,7 @@ export function SignIn({ onDone }: { onDone: (isNew: boolean) => void }) {
     setBusy(true);
     setError(null);
     try {
-      const r = await api.verifyCode(phone, value);
+      const r = await api.verifyCode(phone, value, entering.idFor(`${phone} ${value}`));
       // Payments waiting on this phone belong to whoever used it before.
       if (isNewOwner(r.user_id)) await clearTracked();
       startSession(r.token, r.user_id);

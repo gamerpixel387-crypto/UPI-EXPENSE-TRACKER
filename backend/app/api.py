@@ -326,6 +326,9 @@ def cancel_subscription(user: User = Depends(current_user), db: Session = Depend
         return subs.cancel(db, user, _gateway())
     except subs.SubscriptionError as exc:
         raise HTTPException(409, str(exc)) from None
+    except subs.PaymentsUnavailable:
+        raise HTTPException(503, "We couldn't confirm this with Razorpay. Try again in a few minutes, "
+                                 "or stop AutoPay in your UPI app.") from None
 
 
 @router.post("/webhooks/razorpay")

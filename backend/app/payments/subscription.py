@@ -241,21 +241,33 @@ def handle_webhook(db: Session, event_id: str, body: bytes, now: datetime | None
     return outcome
 
 
+def _stop_at_cycle_end(gateway: SubscriptionGateway, subscription_id: str) -> None:
+    try:
+        gateway.cancel_subscription(subscription_id, at_cycle_end=True)
+    except httpx.HTTPError as exc:
+        if _razorpay_status(gateway, subscription_id) not in _ENDED:
+            log.error("could not cancel subscription %s: %r", subscription_id, exc)
+            raise PaymentsUnavailable from exc
+
+
 def cancel(db: Session, user: User, gateway: SubscriptionGateway,
            now: datetime | None = None) -> dict[str, Any]:
     """One-tap cancel. During the trial the mandate is cancelled immediately, so
     the Rs 99 is never charged; afterwards it stops at the end of the paid cycle."""
     now = now or utcnow()
-    if user.subscription_status not in LIVE or not user.autopay_mandate_id:
-        raise SubscriptionError("no active subscription")
-    in_trial = user.subscription_status in {"trial", "pending_mandate"}
-    gateway.cancel_subscription(user.autopay_mandate_id, at_cycle_end=not in_trial)
-    previous = user.subscription_status
-    user.subscription_status = "cancelled"
-    user.access_until = (user.trial_end_date if previous == "trial"
-                         else user.current_period_end if previous != "pending_mandate"
-                         else now)
-    db.commit()
+    if user.subscription_status != "cancelled":  # else the answer to the first tap got lost
+        if user.subscription_status not in LIVE or not user.autopay_mandate_id:
+            raise SubscriptionError("no active subscription")
+        previous = user.subscription_status
+        if previous in {"trial", "pending_mandate"}:
+            stop_charges(gateway, user.autopay_mandate_id)
+        else:
+            _stop_at_cycle_end(gateway, user.autopay_mandate_id)
+        user.subscription_status = "cancelled"
+        user.access_until = (user.trial_end_date if previous == "trial"
+                             else user.current_period_end if previous != "pending_mandate"
+                             else now)
+        db.commit()
     return {"status": "cancelled", "access_until": (user.access_until.isoformat() + "Z")
             if user.access_until else None}
 

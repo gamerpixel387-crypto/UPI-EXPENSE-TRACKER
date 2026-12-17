@@ -1,6 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -9,6 +9,11 @@ from app.models import CATEGORIES
 Source = Literal["NOTIFICATION", "AA", "MANUAL"]
 TxnType = Literal["DEBIT", "CREDIT"]
 Period = Literal["DAILY", "WEEKLY", "MONTHLY"]
+
+
+# Made by the phone once per action and repeated on every retry. When an answer is lost,
+# the request is sent again, and Android's network library even does that by itself.
+ClientId = Annotated[str, Field(pattern=r"^[A-Za-z0-9-]{16,64}$")]
 
 
 class TransactionIn(BaseModel):
@@ -22,8 +27,7 @@ class TransactionIn(BaseModel):
     source: Source
     category: str | None = None
     note: str | None = Field(default=None, max_length=500)
-    # Made by the phone once per payment and repeated on every retry.
-    client_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{16,64}$")
+    client_id: ClientId | None = None
 
     @field_validator("category")
     @classmethod
@@ -84,11 +88,13 @@ class LoanIn(BaseModel):
 
 class OtpRequest(BaseModel):
     phone: str = Field(max_length=20)
+    client_id: ClientId | None = None
 
 
 class OtpVerify(BaseModel):
     phone: str = Field(max_length=20)
     code: str = Field(max_length=10)
+    client_id: ClientId | None = None
 
 
 class ProfileIn(BaseModel):

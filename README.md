@@ -61,7 +61,7 @@ Claude needs credentials: `ant auth login` locally, or `ANTHROPIC_API_KEY` in `b
 After changing `backend/app/models.py`:
 
 ```bash
-alembic revision --autogenerate --rev-id 0003 -m "what changed"   # the next number
+alembic revision --autogenerate --rev-id NNNN -m "what changed"   # NNNN: the next number
 alembic upgrade head
 ```
 
@@ -95,6 +95,6 @@ Point the app at your backend with `EXPO_PUBLIC_API_URL` (defaults to `http://10
 - **Set `TRIAL_HASH_KEY`** (see `.env.example`) to a secret of its own, back it up, and never change it. Without it payments stay off.
 - **Run `python -m app.daily` once a day** on the server. It erases old sign-in codes and trial records, and ends lapsed subscriptions.
 - **On every deploy, back up the database and run `alembic upgrade head`** before starting the new version. The server refuses to start on a database of another version.
-- **Verify in sandboxes:** Razorpay test mode (that the Rs 1 addon is collected at UPI mandate auth with a future `start_at`, and which webhooks fire for it), and Sarvam's current STT/TTS field names (`app/ai/speech.py`).
+- **Verify in sandboxes:** Razorpay test mode (that the Rs 1 addon is collected at UPI mandate auth with a future `start_at`, and which webhooks fire for it; that cancelling twice at the end of a paid month does no harm), and Sarvam's current STT/TTS field names (`app/ai/speech.py`).
 - **AA consent flow** (consent request, approval, FI fetch and decryption) is left to the provider SDK; `POST /v1/aa/fi-data` takes the decrypted data.
 - **Play Store declarations:** notification access, Usage Access and "display over other apps" each need a prominent in-app disclosure (the onboarding screen has one) and a Play Console declaration.

@@ -188,7 +188,7 @@ def test_parallel_guesses_share_the_limit(sessions):
 
 
 def test_parallel_sign_ins_with_one_code(sessions):
-    results = _in_parallel(sessions, 4, lambda s, code: auth.verify_code(s, PHONE, code, NOW))
+    results = _in_parallel(sessions, 4, lambda s, code: auth.verify_code(s, PHONE, code, NOW) and "ok")
     assert results.count("ok") == 1
 
 
@@ -296,3 +296,82 @@ def test_errors_are_readable(client):
     client.post("/v1/auth/otp/request", json={"phone": "9123456789"})
     r = client.post("/v1/auth/otp/request", json={"phone": "9123456789"})
     assert r.status_code == 429 and 1 <= int(r.headers["retry-after"]) <= 31
+
+
+# ----------------------------------------------------- the answer got lost
+
+ASK, USE = "phone-asked-00001", "phone-entered-001"
+
+
+def test_asking_again_after_a_lost_answer_sends_one_code(client):
+    body = {"phone": "9123456789", "client_id": ASK}
+    code = client.post("/v1/auth/otp/request", json=body).json()["test_code"]
+    again = client.post("/v1/auth/otp/request", json=body)
+    assert again.status_code == 200 and "test_code" not in again.json()
+    r = client.post("/v1/auth/otp/verify", json={"phone": "9123456789", "code": code})
+    assert r.status_code == 200  # the first code still works
+
+
+def test_a_new_request_still_has_to_wait(client):
+    client.post("/v1/auth/otp/request", json={"phone": "9123456789", "client_id": ASK})
+    for other in ({"client_id": "phone-asked-00002"}, {}):
+        assert client.post("/v1/auth/otp/request", json={"phone": "9123456789", **other}).status_code == 429
+
+
+def test_an_old_request_id_cannot_hold_back_a_new_code(db):
+    sender = FakeSender()
+    for minutes in (0, 6):  # the first one has expired
+        auth.request_code(db, PHONE, "1.1.1.1", sender, NOW + timedelta(minutes=minutes), client_id=ASK)
+    assert len(sender.sent) == 2
+
+
+def test_failed_sms_can_be_retried_with_the_same_id(db):
+    with pytest.raises(AuthError):
+        auth.request_code(db, PHONE, "1.1.1.1", FakeSender(fail=True), NOW, client_id=ASK)
+    assert auth.request_code(db, PHONE, "1.1.1.1", FakeSender(), NOW, client_id=ASK)
+
+
+def test_signing_in_again_after_a_lost_answer(client):
+    code = client.post("/v1/auth/otp/request", json={"phone": "9123456789"}).json()["test_code"]
+    body = {"phone": "9123456789", "code": code, "client_id": USE}
+    first, again = (client.post("/v1/auth/otp/verify", json=body) for _ in range(2))
+    assert again.status_code == 200 and again.json()["user_id"] == first.json()["user_id"]
+    assert first.json()["is_new"] and again.json()["is_new"]  # still asked for their income
+    assert client.get("/v1/me", headers=bearer(again.json()["token"])).status_code == 200
+
+
+def test_nobody_else_can_use_a_code_again(db):
+    code = ask(db)
+    auth.verify_code(db, PHONE, code, NOW, client_id=USE)
+    for guess, client_id in ((code, "somebody-else-001"), (code, None), (wrong(code), USE)):
+        with pytest.raises(AuthError, match="wrong or has expired"):
+            auth.verify_code(db, PHONE, guess, NOW, client_id=client_id)
+    with pytest.raises(AuthError):  # nor the same phone, once the code has expired
+        auth.verify_code(db, PHONE, code, NOW + auth.CODE_TTL, client_id=USE)
+
+
+def test_a_code_used_without_an_id_works_once(db):
+    code = ask(db)
+    auth.verify_code(db, PHONE, code, NOW)
+    with pytest.raises(AuthError):
+        auth.verify_code(db, PHONE, code, NOW)
+
+
+def test_right_on_the_last_guess_survives_a_resend(db):
+    code = ask(db)
+    for _ in range(auth.MAX_ATTEMPTS - 1):
+        with pytest.raises(AuthError):
+            auth.verify_code(db, PHONE, wrong(code), NOW, client_id="wrong-guess-00001")
+    for _ in range(3):
+        assert auth.verify_code(db, PHONE, code, NOW, client_id=USE)
+
+
+def test_resend_while_the_first_is_still_being_handled(sessions):
+    results = _in_parallel(sessions, 4, lambda s, code: auth.verify_code(s, PHONE, code, NOW, client_id=USE) and "ok")
+    assert results == ["ok"] * 4
+
+
+def test_second_sign_in_is_not_called_new(client, db):
+    sign_in(client)
+    db.query(OtpChallenge).delete()
+    assert sign_in(client)["is_new"] is False

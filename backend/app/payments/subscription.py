@@ -65,20 +65,24 @@ def _razorpay_status(gateway: SubscriptionGateway, subscription_id: str) -> str:
         raise PaymentsUnavailable from exc
 
 
-def stop_charges(gateway: SubscriptionGateway, subscription_id: str) -> None:
-    """End a subscription now, whatever our own record says, so it is never debited again."""
+def stop_charges(gateway: SubscriptionGateway, subscription_id: str) -> bool:
+    """End a subscription now, whatever our own record says, so it is never debited again.
+
+    Returns whether the person had approved it.
+    """
     status = _razorpay_status(gateway, subscription_id)
     if status in _ENDED:
-        return
+        return False
     try:
         gateway.cancel_subscription(subscription_id, at_cycle_end=False)
     except httpx.HTTPError as exc:
         if status == "created" and isinstance(exc, httpx.HTTPStatusError):
             # Never approved in a UPI app, so there is no mandate to debit.
             log.warning("could not cancel unapproved subscription %s", subscription_id)
-            return
+            return False
         log.error("could not stop subscription %s: %r", subscription_id, exc)
         raise PaymentsUnavailable from exc
+    return status in _APPROVED
 
 
 def _from_unix(ts: Any) -> datetime | None:
@@ -124,6 +128,9 @@ def start_trial_checkout(db: Session, user: User, gateway: SubscriptionGateway,
     plan_id = s.razorpay_yearly_plan_id if plan == "yearly" else s.razorpay_monthly_plan_id
     if not plan_id:
         raise SubscriptionError("plan not configured")
+    if not s.trial_hash_key:
+        log.error("TRIAL_HASH_KEY is not set")
+        raise SubscriptionError("payments not configured")
 
     if (user.subscription_status == "pending_mandate" and user.autopay_mandate_id
             and _razorpay_status(gateway, user.autopay_mandate_id) in _APPROVED):

@@ -31,7 +31,7 @@ For development set `OTP_PROVIDER=dev` (as in `.env.example`). The code is shown
 
 In the app: Settings, Delete account. Without the app: `/delete-account` on the server, a small page that checks the number with a code (`backend/app/web.py`). Both call `DELETE /v1/me` (`backend/app/accounts.py`), which first ends the Razorpay subscription and deletes nothing if Razorpay can't confirm that. Then the user and every row that belongs to them go for good. New tables with user data must reference `users.id` with `ondelete="CASCADE"`; a test fails until they are covered.
 
-Kept: processed webhook ids, with the link to the person removed, and sign-in codes (with phone number and internet address) for a day, so that deleting an account doesn't reset the SMS limits.
+Kept: processed webhook ids, with the link to the person removed, and sign-in codes (with phone number and internet address) for a day, so that deleting an account doesn't reset the SMS limits. If the number has had the Rs 1 trial, the trial's date and an HMAC of the number also stay until two years after the trial, so that signing up again doesn't earn another (`backend/app/trials.py`).
 
 On the phone, the app erases its own copy and stops reading payment alerts until someone signs in again.
 
@@ -77,8 +77,9 @@ Point the app at your backend with `EXPO_PUBLIC_API_URL` (defaults to `http://10
 
 - **Add an SMS provider for sign-in codes.** Sign-in works, but no SMS is sent yet: `OTP_PROVIDER=dev` shows the code in the app and the server log. Write a class with `send(phone, code)` in `app/auth.py`, return it from `get_sender()`, and add its name to `otp_provider` in `app/config.py`. Indian SMS needs DLT registration of the sender and the message text. With `OTP_PROVIDER` unset nobody can sign in.
 - **Serve the API over HTTPS only.** The session token is sent with every request. Behind a proxy, set uvicorn's `--forwarded-allow-ips`, or the per-address limit on codes counts everyone as one caller.
-- **Give Google Play the deletion link:** `https://<your server>/delete-account`, in Play Console under Data safety. Set the app's public name in `app/web.py`, and list in the Data safety form what is kept after deletion (see below).
-- **Run `python -m app.daily` once a day** on the server. It erases old sign-in codes and ends lapsed subscriptions.
+- **Give Google Play the deletion link:** `https://<your server>/delete-account`, in Play Console under Data safety. Set the app's public name in `app/web.py`, and list in the Data safety form what is kept after deletion (see above).
+- **Set `TRIAL_HASH_KEY`** (see `.env.example`) to a secret of its own, back it up, and never change it. Without it payments stay off.
+- **Run `python -m app.daily` once a day** on the server. It erases old sign-in codes and trial records, and ends lapsed subscriptions.
 - **Tables are created at startup.** Add Alembic migrations before the first production deploy.
 - **Verify in sandboxes:** Razorpay test mode (that the Rs 1 addon is collected at UPI mandate auth with a future `start_at`, and which webhooks fire for it), and Sarvam's current STT/TTS field names (`app/ai/speech.py`).
 - **AA consent flow** (consent request, approval, FI fetch and decryption) is left to the provider SDK; `POST /v1/aa/fi-data` takes the decrypted data.

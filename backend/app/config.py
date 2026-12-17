@@ -1,11 +1,12 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     database_url: str = "sqlite:///./upi_tracker.db"
     redis_url: str | None = None
@@ -36,9 +37,18 @@ class Settings(BaseSettings):
     trial_days: int = 7
     trial_amount_paise: int = 100  # Rs 1
     past_due_grace_days: int = 3
+    # Secret, at least 32 characters, never changed. Needed to offer the trial. See app/trials.py.
+    trial_hash_key: str | None = None
 
     # Ingestion
     dedup_window_minutes: int = 15
+
+    @field_validator("trial_hash_key")
+    @classmethod
+    def _long_enough(cls, key: str | None) -> str | None:
+        if key and len(key) < 32:
+            raise ValueError("TRIAL_HASH_KEY needs at least 32 characters")
+        return key
 
 
 @lru_cache

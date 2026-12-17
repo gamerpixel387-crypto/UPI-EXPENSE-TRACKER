@@ -25,6 +25,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app import trials
 from app.config import get_settings
 from app.models import OtpChallenge, User, UserSession
 from app.timeutil import utcnow
@@ -186,7 +187,7 @@ def get_or_create_user(db: Session, phone: str) -> tuple[User, bool]:
     user = db.scalar(find)
     if user is not None:
         return user, False
-    user = User(phone=phone)
+    user = User(phone=phone, trial_used_at=trials.last_used(db, phone))
     db.add(user)
     try:
         db.commit()

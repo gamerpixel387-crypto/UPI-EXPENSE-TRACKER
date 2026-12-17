@@ -5,6 +5,7 @@ from decimal import Decimal
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 os.environ.setdefault("REDIS_URL", "")
 os.environ["OTP_PROVIDER"] = "dev"
+os.environ["TRIAL_HASH_KEY"] = "test-key-" * 5
 
 import pytest
 

@@ -102,6 +102,15 @@ class OtpChallenge(Base):
     )
 
 
+class UsedTrial(Base):
+    """A deleted account's phone number had the Rs 1 trial. Erased after two years. See app/trials.py."""
+
+    __tablename__ = "used_trials"
+
+    phone_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    used_on: Mapped[date] = mapped_column(Date)
+
+
 class UserSession(Base):
     """A signed-in device. Holds only a hash of its token."""
 

@@ -107,7 +107,7 @@ _PAGE = f"""<!DOCTYPE html>
 <main>
 <h1>Delete your {APP_NAME} account</h1>
 <p>This erases your phone number, income, tracked payments, limits, loans and dues, and signs you out everywhere. If you have Premium, it ends straight away and AutoPay stops. It can't be undone.</p>
-<p class="muted">What stays: your number and internet address, for about a day, to stop misuse of sign-in codes. Razorpay keeps its own records of any Premium payments.</p>
+<p class="muted">What stays: your number and internet address, for about a day, to stop misuse of sign-in codes. If you've had the ₹1 trial, we keep its date and a scrambled code made from your number until two years after the trial, only so it can't be taken twice. Razorpay keeps its own records of any Premium payments.</p>
 <noscript><p>This page needs JavaScript to check that the number is yours.</p></noscript>
 <form id="phone-step" hidden>
 <label for="phone">Mobile number</label>

@@ -48,7 +48,7 @@ export default function DeleteAccount() {
   }
 
   function confirm() {
-    Alert.alert('Delete your account?', "Everything is erased straight away. This can't be undone.", [
+    Alert.alert('Delete your account?', "Your account and data are erased straight away. This can't be undone.", [
       { text: 'Keep my account', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => void remove() },
     ]);
@@ -63,8 +63,9 @@ export default function DeleteAccount() {
           If you have Premium, it ends straight away and AutoPay stops. The app also stops reading payment alerts on this phone.
         </Body>
         <Muted style={{ marginTop: 12 }}>
-          What stays: your number and internet address, for about a day, to stop misuse of sign-in codes. Razorpay keeps its
-          own records of any Premium payments.
+          What stays: your number and internet address, for about a day, to stop misuse of sign-in codes. If you've had the
+          ₹1 trial, we keep its date and a scrambled code made from your number until two years after the trial, only so it
+          can't be taken twice. Razorpay keeps its own records of any Premium payments.
         </Muted>
       </Card>
       <Button kind="danger" label={busy ? 'Deleting…' : 'Delete my account'} disabled={busy} onPress={confirm} />
